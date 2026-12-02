@@ -111,35 +111,50 @@ def check_storage(nvr: dict, t: Thresholds) -> CheckResult:
 def run(cfg: Config) -> list[CheckResult]:
     if not cfg.protect_url:
         return [CheckResult(SECTION, "Configuration", Status.ERROR, "UNIFI_PROTECT_URL is not set")]
-    if not cfg.protect_api_key:
-        return [CheckResult(SECTION, "Configuration", Status.ERROR, "UNIFI_PROTECT_API_KEY is not set")]
+    has_key = bool(cfg.protect_api_key)
+    has_login = bool(cfg.protect_username and cfg.protect_password)
+    if not (has_key or has_login):
+        return [CheckResult(SECTION, "Configuration", Status.ERROR,
+                            "Set UNIFI_PROTECT_API_KEY, or UNIFI_PROTECT_USERNAME and UNIFI_PROTECT_PASSWORD")]
     try:
         c = UniFiClient(cfg.protect_url, cfg.protect_api_key, cfg.verify_ssl, cfg.timeout)
+        if has_login:
+            c.login(cfg.protect_username, cfg.protect_password)
     except UniFiError as e:
-        return [CheckResult(SECTION, "Configuration", Status.ERROR, str(e))]
+        return [CheckResult(SECTION, "Sign-in", Status.ERROR, str(e))]
     t = cfg.thresholds
 
-    plan = [
-        ("Protect application", lambda: check_version(c.get(f"{API}/meta/info"))),
-        ("Cameras online", lambda: check_cameras(c.get(f"{API}/cameras"))),
-        ("Sensors", lambda: check_sensors(c.get(f"{API}/sensors"), t)),
-        ("Displays online", lambda: check_devices_online("Displays", c.get(f"{API}/viewers"))),
-    ]
+    cache: dict = {}
+
+    def bootstrap() -> dict:
+        if "_bs" not in cache:
+            cache["_bs"] = c.get("/proxy/protect/api/bootstrap")
+        return cache["_bs"]
+
+    if has_key:
+        # Official Integration API
+        plan = [
+            ("Protect application", lambda: check_version(c.get(f"{API}/meta/info"))),
+            ("Cameras online", lambda: check_cameras(c.get(f"{API}/cameras"))),
+            ("Sensors", lambda: check_sensors(c.get(f"{API}/sensors"), t)),
+            ("Displays online", lambda: check_devices_online("Displays", c.get(f"{API}/viewers"))),
+        ]
+    else:
+        # Local account only: everything comes from Protect's bootstrap
+        plan = [
+            ("Protect application", lambda: check_version(bootstrap().get("nvr", {}))),
+            ("Cameras online", lambda: check_cameras(bootstrap().get("cameras", []))),
+            ("Sensors", lambda: check_sensors(bootstrap().get("sensors", []), t)),
+            ("Displays online", lambda: check_devices_online("Displays", bootstrap().get("viewers", []))),
+        ]
     results = run_plan(SECTION, plan)
 
-    if not (cfg.protect_username and cfg.protect_password):
+    if not has_login:
         results.append(CheckResult(
             SECTION, "ENVR storage and recording", Status.WARN,
             "Skipped: set UNIFI_PROTECT_USERNAME/PASSWORD (read-only local account) to check disks and recording"))
         return results
 
-    def bootstrap() -> dict:
-        if "_bs" not in cache:
-            c.login(cfg.protect_username, cfg.protect_password)
-            cache["_bs"] = c.get("/proxy/protect/api/bootstrap")
-        return cache["_bs"]
-
-    cache: dict = {}
     results += run_plan(SECTION, [
         ("ENVR storage", lambda: check_storage(bootstrap().get("nvr", {}), t)),
         ("Recording", lambda: check_recording(bootstrap().get("cameras", []))),

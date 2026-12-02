@@ -35,6 +35,15 @@ ROUTES = {
     f"{S}/stat/alarm": wrap([]),
     f"{S}/stat/sta": wrap([{"is_wired": True}, {"is_wired": False}]),
     f"{S}/cmd/backup": wrap([{"time": NOW_MS - 86400000, "filename": "autobackup.unf"}]),
+    "/proxy/protect/api/bootstrap": {
+        "nvr": {"version": "6.1.0",
+                "systemInfo": {"storage": {"devices": [{"model": "HDD", "size": 8e12, "healthy": "good"}]}},
+                "storageStats": {"recordingSpace": {"total": 8e12, "used": 4e12}, "capacity": 30 * 86_400_000}},
+        "cameras": [{"name": f"Cam {i}", "state": "CONNECTED", "isRecording": True,
+                     "firmwareVersion": "5.0", "latestFirmwareVersion": "5.0"} for i in range(55)],
+        "sensors": [{"name": "Door", "state": "CONNECTED", "batteryStatus": {"percentage": 90}}],
+        "viewers": [{"name": "Lobby display", "state": "CONNECTED"}],
+    },
     f"{P}/meta/info": {"applicationVersion": "6.1.0"},
     f"{P}/cameras": [{"name": f"Cam {i}", "state": "CONNECTED"} for i in range(55)],
     f"{P}/sensors": [{"name": "Door", "state": "CONNECTED", "batteryStatus": {"percentage": 90}}],
@@ -112,7 +121,12 @@ def test_network_with_local_login(tmp_path):
     url = f"http://127.0.0.1:{srv.server_port}"
     try:
         rep = run_checks(Config(network_url=url, network_username="ro", network_password="pw",
+                                protect_url=url, protect_username="ro", protect_password="pw",
                                 report_dir=str(tmp_path)))
+        by = {r.name: r for r in rep.results}
+        assert by["Cameras online"].summary == "All 55 cameras online"
+        assert by["ENVR storage"].status == Status.PASS
+        assert by["Protect application"].summary == "Protect 6.1.0 is up"
         assert not [r for r in rep.results if r.status == Status.ERROR], rep.to_markdown()
         bad = run_checks(Config(network_url=url, network_username="ro", network_password="nope",
                                 report_dir=str(tmp_path)))

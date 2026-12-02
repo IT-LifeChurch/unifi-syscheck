@@ -39,8 +39,13 @@ Thresholds can be changed with environment variables (see `syscheck/config.py`).
 
 ## Setup
 
-1. **Create API keys.** On the Cloud Key and on the ENVR, go to
-   *Settings → Control Plane → Integrations* and create an API key.
+1. **Create API keys, or local read-only accounts.** On each console, look for
+   *Integrations* (left sidebar in Network 11, *Settings → Control Plane →
+   Integrations* in older versions) and create an API key. If there is no
+   Integrations page, create a local **View Only** admin (*Admins & Users →
+   Create New → Restrict to Local Access Only*) and set
+   `UNIFI_NETWORK_USERNAME/PASSWORD` and `UNIFI_PROTECT_USERNAME/PASSWORD`
+   instead. Every check works either way.
 2. **(Optional) Read-only Protect account.** In UniFi OS on the ENVR, create a
    local user with **View Only** access to Protect. This enables the storage,
    recording and camera-firmware checks.
