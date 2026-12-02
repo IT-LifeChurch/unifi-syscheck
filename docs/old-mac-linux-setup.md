@@ -14,6 +14,25 @@ Mac from about 2010 on with 4 GB of RAM is plenty.
 
 A **Mac mini** is ideal: small, quiet, and no battery to swell.
 
+## Notes for the Mac mini A1347 (Kris's machine)
+
+A1347 covers the Mac mini mid 2011, late 2012 and late 2014. All three are a great
+fit and run Ubuntu Server 24.04 without extra drivers on wired Ethernet.
+
+- **Find which year you have:** in macOS, Apple menu → *About This Mac*, or after
+  installing Linux run `sudo dmidecode -s system-product-name` (Macmini5,x = 2011,
+  Macmini6,x = 2012, Macmini7,1 = 2014).
+- **The 1 TB hard drive is fine.** The check writes only a few small files a week.
+  Swapping in a cheap SATA SSD would make boots and updates much faster, but
+  isn't required. (The 2011 and 2012 models also take RAM upgrades; the 2014 does not.)
+- **Blank screen while installing (mostly 2011 models with AMD graphics):** at the
+  USB boot menu press `e`, add `nomodeset` after `quiet splash`, then press F10.
+- **Power-on after an outage:** set it in macOS first (step 1). If macOS is already
+  gone, this command turns it on for the 2011 and 2012 models; run it at every boot
+  by adding it to root's crontab with `@reboot`:
+  `sudo setpci -s 0:1f.0 0xa4.b=0`
+- No battery, so a small UPS is worth it if outages are common.
+
 ## Recommended OS
 
 **Ubuntu Server 24.04 LTS** (supported until 2029, no desktop needed). Debian 12 is
