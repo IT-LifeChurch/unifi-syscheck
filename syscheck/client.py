@@ -19,12 +19,14 @@ class UniFiError(RuntimeError):
 
 class UniFiClient:
     def __init__(self, base_url: str, api_key: str, verify_ssl: bool = False, timeout: int = 30):
-        if not base_url or not api_key:
-            raise UniFiError("URL and API key must both be set")
+        if not base_url:
+            raise UniFiError("Console URL is not set")
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
-        self.session.headers.update({"X-API-KEY": api_key, "Accept": "application/json"})
+        self.session.headers["Accept"] = "application/json"
+        if api_key:
+            self.session.headers["X-API-KEY"] = api_key
         self.session.verify = verify_ssl
         if not verify_ssl:
             # Consoles ship with self-signed certificates.

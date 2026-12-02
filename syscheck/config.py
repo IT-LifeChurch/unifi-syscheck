@@ -41,6 +41,8 @@ class Config:
     network_url: str = ""
     network_api_key: str = ""
     network_site: str = "default"
+    network_username: str = ""         # fallback when API keys aren't available
+    network_password: str = ""
     # UniFi Protect (ENVR)
     protect_url: str = ""
     protect_api_key: str = ""
@@ -77,6 +79,8 @@ class Config:
             network_url=os.environ.get("UNIFI_NETWORK_URL", "").rstrip("/"),
             network_api_key=os.environ.get("UNIFI_NETWORK_API_KEY", ""),
             network_site=os.environ.get("UNIFI_NETWORK_SITE", "default"),
+            network_username=os.environ.get("UNIFI_NETWORK_USERNAME", ""),
+            network_password=os.environ.get("UNIFI_NETWORK_PASSWORD", ""),
             protect_url=os.environ.get("UNIFI_PROTECT_URL", "").rstrip("/"),
             protect_api_key=os.environ.get("UNIFI_PROTECT_API_KEY", ""),
             protect_username=os.environ.get("UNIFI_PROTECT_USERNAME", ""),

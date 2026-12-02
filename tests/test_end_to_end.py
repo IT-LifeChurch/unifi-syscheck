@@ -81,3 +81,41 @@ def test_full_run(tmp_path):
         assert "API key" in bad.results[0].summary
     finally:
         srv.shutdown()
+
+
+class FakeLogin(Fake):
+    def _reply(self):
+        if self.path == "/api/auth/login":
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            ok = body == {"username": "ro", "password": "pw", "rememberMe": False}
+            self.send_response(200 if ok else 401)
+            if ok:
+                self.send_header("Set-Cookie", "TOKEN=abc; Path=/")
+                self.send_header("X-CSRF-Token", "csrf")
+            self.end_headers()
+            return
+        if "TOKEN=abc" not in (self.headers.get("Cookie") or ""):
+            self.send_response(401); self.end_headers(); return
+        body = ROUTES.get(self.path.split("?")[0])
+        self.send_response(200 if body is not None else 404)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        if body is not None:
+            self.wfile.write(json.dumps(body).encode())
+
+    do_GET = do_POST = _reply
+
+
+def test_network_with_local_login(tmp_path):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeLogin)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        rep = run_checks(Config(network_url=url, network_username="ro", network_password="pw",
+                                report_dir=str(tmp_path)))
+        assert not [r for r in rep.results if r.status == Status.ERROR], rep.to_markdown()
+        bad = run_checks(Config(network_url=url, network_username="ro", network_password="nope",
+                                report_dir=str(tmp_path)))
+        assert bad.results[0].name == "Sign-in" and bad.results[0].status == Status.ERROR
+    finally:
+        srv.shutdown()

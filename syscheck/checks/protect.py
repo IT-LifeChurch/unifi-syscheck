@@ -111,6 +111,8 @@ def check_storage(nvr: dict, t: Thresholds) -> CheckResult:
 def run(cfg: Config) -> list[CheckResult]:
     if not cfg.protect_url:
         return [CheckResult(SECTION, "Configuration", Status.ERROR, "UNIFI_PROTECT_URL is not set")]
+    if not cfg.protect_api_key:
+        return [CheckResult(SECTION, "Configuration", Status.ERROR, "UNIFI_PROTECT_API_KEY is not set")]
     try:
         c = UniFiClient(cfg.protect_url, cfg.protect_api_key, cfg.verify_ssl, cfg.timeout)
     except UniFiError as e:

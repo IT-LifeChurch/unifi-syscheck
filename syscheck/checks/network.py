@@ -171,10 +171,16 @@ def check_clients(clients: list[dict]) -> CheckResult:
 def run(cfg: Config) -> list[CheckResult]:
     if not cfg.network_url:
         return [CheckResult(SECTION, "Configuration", Status.ERROR, "UNIFI_NETWORK_URL is not set")]
+    use_login = bool(cfg.network_username and cfg.network_password)
+    if not cfg.network_api_key and not use_login:
+        return [CheckResult(SECTION, "Configuration", Status.ERROR,
+                            "Set UNIFI_NETWORK_API_KEY, or UNIFI_NETWORK_USERNAME and UNIFI_NETWORK_PASSWORD")]
     try:
         c = UniFiClient(cfg.network_url, cfg.network_api_key, cfg.verify_ssl, cfg.timeout)
+        if use_login and not cfg.network_api_key:
+            c.login(cfg.network_username, cfg.network_password)
     except UniFiError as e:
-        return [CheckResult(SECTION, "Configuration", Status.ERROR, str(e))]
+        return [CheckResult(SECTION, "Sign-in", Status.ERROR, str(e))]
 
     base = f"/proxy/network/api/s/{cfg.network_site}"
     t = cfg.thresholds
