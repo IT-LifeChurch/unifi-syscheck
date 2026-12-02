@@ -133,3 +133,50 @@ def test_network_with_local_login(tmp_path):
         assert bad.results[0].name == "Sign-in" and bad.results[0].status == Status.ERROR
     finally:
         srv.shutdown()
+
+
+INT_ROUTES = {
+    "/proxy/network/integration/v1/info": {"applicationVersion": "11.0.89"},
+    "/proxy/network/integration/v1/sites": {"offset": 0, "limit": 200, "count": 1, "totalCount": 1,
+                                            "data": [{"id": "s1", "internalReference": "default", "name": "Default"}]},
+    "/proxy/network/integration/v1/sites/s1/devices": {"offset": 0, "count": 3, "totalCount": 3, "data": [
+        {"id": "d1", "name": "Gateway Pro", "state": "ONLINE", "firmwareVersion": "4.1", "firmwareUpdatable": False},
+        {"id": "d2", "name": "Main-Aggregation", "state": "ONLINE", "firmwareVersion": "7.1", "firmwareUpdatable": True},
+        {"id": "d3", "name": "Dome AP 3", "state": "OFFLINE"},
+    ]},
+    "/proxy/network/integration/v1/sites/s1/devices/d1/statistics/latest": {"uptimeSec": 2000000, "cpuUtilizationPct": 10, "memoryUtilizationPct": 40},
+    "/proxy/network/integration/v1/sites/s1/devices/d2/statistics/latest": {"uptimeSec": 3600, "cpuUtilizationPct": 95, "memoryUtilizationPct": 40},
+    "/proxy/network/integration/v1/sites/s1/clients": {"offset": 0, "count": 2, "totalCount": 2,
+                                                        "data": [{"type": "WIRED"}, {"type": "WIRELESS"}]},
+}
+
+
+class FakeIntegrationOnly(BaseHTTPRequestHandler):
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if self.headers.get("X-API-KEY") != "k" or path not in INT_ROUTES:
+            self.send_response(401 if path.startswith("/proxy/network/api") else 404); self.end_headers(); return
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps(INT_ROUTES[path]).encode())
+
+    def log_message(self, *a):
+        pass
+
+
+def test_falls_back_to_integration_api(tmp_path):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeIntegrationOnly)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        rep = run_checks(Config(network_url=url, network_api_key="k", report_dir=str(tmp_path)))
+        by = {r.name: r for r in rep.results}
+        assert not [r for r in rep.results if r.status == Status.ERROR], rep.to_markdown()
+        assert by["Controller"].summary == "Network application 11.0.89 is up"
+        assert by["Device status"].status == Status.FAIL and "Dome AP 3" in by["Device status"].details[0]
+        assert by["Device firmware"].status == Status.WARN
+        assert by["Device load and restarts"].status == Status.WARN
+        assert by["Clients"].summary == "2 clients online"
+    finally:
+        srv.shutdown()

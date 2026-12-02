@@ -184,6 +184,23 @@ def run(cfg: Config) -> list[CheckResult]:
 
     base = f"/proxy/network/api/s/{cfg.network_site}"
     t = cfg.thresholds
+
+    # Some Network versions only accept API keys on the official Integration
+    # API, not the classic endpoints. Probe once: fall back to the local
+    # account if one is configured, otherwise to the Integration API.
+    if cfg.network_api_key:
+        try:
+            c.get(f"{base}/stat/sysinfo")
+        except UniFiError as e:
+            if "HTTP 401" in str(e) or "HTTP 403" in str(e):
+                if not use_login:
+                    return run_integration(c, cfg)
+                try:
+                    c.session.headers.pop("X-API-KEY", None)
+                    c.login(cfg.network_username, cfg.network_password)
+                except UniFiError as e2:
+                    return [CheckResult(SECTION, "Sign-in", Status.ERROR, str(e2))]
+
     cache: dict[str, object] = {}
 
     def fetch(key: str, fn: Callable[[], object]):
@@ -206,3 +223,89 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Clients", lambda: check_clients(c.get(f"{base}/stat/sta"))),
     ]
     return run_plan(SECTION, plan)
+
+
+# ---------------------------------------------------------------------------
+# Official Integration API (/proxy/network/integration/v1). Used when the API
+# key isn't accepted on the classic endpoints. Integration devices are mapped
+# to the classic shape so the same check_* functions apply.
+
+INT = "/proxy/network/integration/v1"
+INT_STATE = {"ONLINE": 1, "OFFLINE": 0, "PENDING_ADOPTION": 2, "UPDATING": 4,
+             "GETTING_READY": 5, "CONNECTION_INTERRUPTED": 6, "ADOPTING": 7,
+             "ISOLATED": 10}
+
+
+def _from_integration(d: dict, stats: dict | None) -> dict:
+    stats = stats or {}
+    out = {
+        "name": d.get("name"), "mac": d.get("macAddress"), "model": d.get("model"),
+        "state": INT_STATE.get(str(d.get("state", "")).upper(), 99),
+        "version": d.get("firmwareVersion"),
+        "upgradable": bool(d.get("firmwareUpdatable")),
+        "system-stats": {"cpu": stats.get("cpuUtilizationPct"), "mem": stats.get("memoryUtilizationPct")},
+    }
+    if stats.get("uptimeSec") is not None:
+        out["uptime"] = stats["uptimeSec"]
+    return out
+
+
+def run_integration(c: UniFiClient, cfg: Config) -> list[CheckResult]:
+    t = cfg.thresholds
+    cache: dict = {}
+
+    def site_id() -> str:
+        if "site" not in cache:
+            sites = c.get_paged(f"{INT}/sites")
+            want = cfg.network_site.lower()
+            match = next((s for s in sites if str(s.get("internalReference", "")).lower() == want
+                          or str(s.get("name", "")).lower() == want), None) or (sites[0] if sites else None)
+            if not match:
+                raise UniFiError("no sites returned by the Integration API")
+            cache["site"] = match["id"]
+        return cache["site"]
+
+    def devices() -> list[dict]:
+        if "dev" not in cache:
+            sid = site_id()
+            out = []
+            for d in c.get_paged(f"{INT}/sites/{sid}/devices"):
+                stats = None
+                if str(d.get("state", "")).upper() == "ONLINE":
+                    try:
+                        stats = c.get(f"{INT}/sites/{sid}/devices/{d['id']}/statistics/latest")
+                    except UniFiError:
+                        stats = None
+                out.append(_from_integration(d, stats))
+            cache["dev"] = out
+        return cache["dev"]
+
+    try:
+        info = c.get(f"{INT}/info") or {}
+    except UniFiError as e:
+        return [CheckResult(SECTION, "Sign-in", Status.ERROR,
+                            f"The Cloud Key rejected the API key on both APIs ({e}). "
+                            "Check the key in .env, or create a new one.")]
+
+    def controller() -> CheckResult:
+        ver = info.get("applicationVersion", "unknown")
+        return CheckResult(SECTION, "Controller", Status.PASS, f"Network application {ver} is up")
+
+    def clients() -> CheckResult:
+        cl = c.get_paged(f"{INT}/sites/{site_id()}/clients")
+        wired = sum(1 for x in cl if str(x.get("type", "")).upper() == "WIRED")
+        return CheckResult(SECTION, "Clients", Status.PASS, f"{len(cl)} clients online",
+                           [f"{wired} wired, {len(cl) - wired} wireless"])
+
+    results = run_plan(SECTION, [
+        ("Controller", controller),
+        ("Device status", lambda: check_offline_devices(devices())),
+        ("Device firmware", lambda: check_firmware(devices())),
+        ("Device load and restarts", lambda: check_device_resources(devices(), t)),
+        ("Clients", clients),
+    ])
+    results.append(CheckResult(
+        SECTION, "Internet, alarms and backups", Status.WARN,
+        "Skipped: this Network version's API key can't read these. Add UNIFI_NETWORK_USERNAME/PASSWORD "
+        "(local View Only admin) to include them."))
+    return results
