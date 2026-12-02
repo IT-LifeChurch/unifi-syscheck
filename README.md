@@ -1,0 +1,97 @@
+# UniFi weekly system check
+
+Runs a full health check of UniFi Network (on the Cloud Key) and UniFi Protect
+(on the ENVR) every **Sunday at 5:30 AM Pacific**, then saves and sends a
+pass / warn / fail report. It also exposes a small HTTP API so you can run a
+check on demand.
+
+Everything is **read-only**: it never changes controller settings.
+
+## What it checks
+
+**Network (Cloud Key)**
+| Check | Fails / warns when |
+|---|---|
+| Controller | Network application update available |
+| Device status | Any gateway, switch, AP or other device is not connected |
+| Device firmware | Firmware updates are waiting |
+| Device load and restarts | CPU ≥ 85 %, memory ≥ 90 %, or the device restarted this week |
+| Internet (WAN) | WAN/Internet down, latency ≥ 80 ms, or drops; shows last speed test |
+| LAN / Wi-Fi health | Controller reports LAN, Wi-Fi or VPN warnings |
+| Alarms | Unarchived alarms in the last 7 days |
+| Backups | No auto-backup, or the newest is older than 7 days |
+| Clients | (info) clients online, wired vs. wireless |
+
+**Protect (ENVR)**
+| Check | Fails / warns when |
+|---|---|
+| Protect application | (info) version |
+| Cameras online | Any camera offline |
+| Sensors | Sensor offline or battery ≤ 20 % |
+| Displays online | Any display offline |
+| ENVR storage* | Any disk unhealthy, or estimated retention below 14 days |
+| Recording* | Online camera not recording when it should be |
+| Camera firmware* | Camera firmware updates waiting |
+
+\* Needs an optional read-only local Protect account (the API key can't see these).
+
+Thresholds can be changed with environment variables (see `syscheck/config.py`).
+
+## Setup
+
+1. **Create API keys.** On the Cloud Key and on the ENVR, go to
+   *Settings → Control Plane → Integrations* and create an API key.
+2. **(Optional) Read-only Protect account.** In UniFi OS on the ENVR, create a
+   local user with **View Only** access to Protect. This enables the storage,
+   recording and camera-firmware checks.
+3. **Configure.** `cp .env.example .env` and fill it in on the machine that will
+   run the check. Never commit `.env` or paste keys into chat.
+4. **Run it** on any always-on machine inside the network (it must reach both
+   consoles):
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Or without Docker: `pip install -r requirements.txt && python -m syscheck serve`.
+
+## Commands
+
+```bash
+python -m syscheck run --dry   # run now, print the report, send nothing
+python -m syscheck run         # run now and deliver the report
+python -m syscheck schedule    # weekly schedule only
+python -m syscheck serve       # weekly schedule + HTTP API (Docker default)
+```
+
+The schedule uses `America/Los_Angeles`, so it stays at 5:30 AM local through
+daylight-saving changes. Change it with `SYSCHECK_TZ`, `SYSCHECK_WEEKDAY`
+(Mon=0 … Sun=6) and `SYSCHECK_TIME`.
+
+## HTTP API
+
+| Method | Path | Auth | Returns |
+|---|---|---|---|
+| GET | `/health` | none | `{"ok": true, "next_run": "…"}` |
+| GET | `/report/latest` | Bearer token | Latest report as JSON |
+| POST | `/check` | Bearer token | Runs a full check now and returns the report |
+
+```bash
+curl -X POST -H "Authorization: Bearer $SYSCHECK_API_TOKEN" http://<host>:8080/check
+```
+
+## Report delivery
+
+Every run saves Markdown, HTML and JSON to `reports/`. It also sends to each of
+these that is configured:
+
+- **Email:** `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM`, `SYSCHECK_EMAIL_TO` (comma-separated)
+- **Chat webhook:** `SYSCHECK_WEBHOOK_URL` (Slack, Teams or Discord incoming webhook)
+
+## Development
+
+```bash
+python -m pytest -q
+```
+
+Tests include an end-to-end run against a fake UniFi console.

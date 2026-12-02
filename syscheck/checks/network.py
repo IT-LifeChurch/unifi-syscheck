@@ -1,0 +1,202 @@
+"""UniFi Network checks (controller on the Cloud Key).
+
+Each check_* function is pure: it takes already-fetched API data and returns a
+CheckResult, so it can be unit-tested without a controller.
+"""
+from __future__ import annotations
+
+import time
+from typing import Callable
+
+from ..client import UniFiClient, UniFiError
+from ..config import Config, Thresholds
+from ..models import CheckResult, Status
+from . import run_plan
+
+SECTION = "Network"
+
+# stat/device "state" codes
+DEVICE_STATES = {
+    0: "disconnected", 1: "connected", 2: "pending adoption", 4: "upgrading",
+    5: "provisioning", 6: "heartbeat missed", 7: "adopting", 9: "adoption failed",
+    10: "isolated", 11: "isolated",
+}
+
+
+def _name(d: dict) -> str:
+    return d.get("name") or d.get("hostname") or d.get("mac", "unknown")
+
+
+def _pct(v) -> float | None:
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def check_controller(sysinfo: list[dict]) -> CheckResult:
+    info = sysinfo[0] if sysinfo else {}
+    ver = info.get("version", "unknown")
+    details = [f"Version {ver}"]
+    if info.get("uptime"):
+        details.append(f"Uptime {int(info['uptime']) // 86400} days")
+    if info.get("update_available"):
+        return CheckResult(SECTION, "Controller", Status.WARN,
+                           f"Network application update available (running {ver})", details)
+    return CheckResult(SECTION, "Controller", Status.PASS, f"Network application {ver} is up", details)
+
+
+def check_offline_devices(devices: list[dict]) -> CheckResult:
+    bad = [d for d in devices if d.get("state") != 1]
+    lines = [f"{_name(d)} ({d.get('model', '?')}): {DEVICE_STATES.get(d.get('state'), 'state ' + str(d.get('state')))}"
+             for d in sorted(bad, key=_name)]
+    if bad:
+        return CheckResult(SECTION, "Device status", Status.FAIL,
+                           f"{len(bad)} of {len(devices)} devices not connected", lines)
+    return CheckResult(SECTION, "Device status", Status.PASS, f"All {len(devices)} devices connected")
+
+
+def check_firmware(devices: list[dict]) -> CheckResult:
+    up = [d for d in devices if d.get("upgradable")]
+    lines = [f"{_name(d)}: {d.get('version', '?')} -> {d.get('upgrade_to_firmware', 'newer')}"
+             for d in sorted(up, key=_name)]
+    if up:
+        return CheckResult(SECTION, "Device firmware", Status.WARN,
+                           f"{len(up)} devices have firmware updates waiting", lines)
+    return CheckResult(SECTION, "Device firmware", Status.PASS, "All device firmware is current")
+
+
+def check_device_resources(devices: list[dict], t: Thresholds) -> CheckResult:
+    lines = []
+    for d in devices:
+        if d.get("state") != 1:
+            continue
+        stats = d.get("system-stats") or {}
+        cpu, mem = _pct(stats.get("cpu")), _pct(stats.get("mem"))
+        if cpu is not None and cpu >= t.device_cpu_warn:
+            lines.append(f"{_name(d)}: CPU {cpu:.0f}%")
+        if mem is not None and mem >= t.device_mem_warn:
+            lines.append(f"{_name(d)}: memory {mem:.0f}%")
+        up = d.get("uptime")
+        if isinstance(up, (int, float)) and up < t.recent_restart_hours * 3600:
+            lines.append(f"{_name(d)}: restarted {up / 3600:.0f}h ago")
+    if lines:
+        return CheckResult(SECTION, "Device load and restarts", Status.WARN,
+                           f"{len(lines)} item(s) to look at", sorted(lines))
+    return CheckResult(SECTION, "Device load and restarts", Status.PASS,
+                       "No high CPU/memory and no restarts this week")
+
+
+def check_wan(health: list[dict], t: Thresholds) -> CheckResult:
+    by = {h.get("subsystem"): h for h in health}
+    wan, www = by.get("wan", {}), by.get("www", {})
+    details = []
+    status = Status.PASS
+    if wan.get("status") not in (None, "ok"):
+        status = Status.FAIL
+        details.append(f"WAN status: {wan.get('status')}")
+    if www.get("status") not in (None, "ok"):
+        status = Status.FAIL
+        details.append(f"Internet status: {www.get('status')}")
+    lat = www.get("latency")
+    if isinstance(lat, (int, float)):
+        details.append(f"Latency {lat} ms")
+        if lat >= t.wan_latency_warn_ms and status == Status.PASS:
+            status = Status.WARN
+    drops = www.get("drops")
+    if drops:
+        details.append(f"Internet drops: {drops}")
+        if status == Status.PASS:
+            status = Status.WARN
+    if www.get("xput_down") is not None:
+        details.append(f"Last speed test: {www.get('xput_down'):.0f} down / {www.get('xput_up', 0):.0f} up Mbps")
+    if wan.get("wan_ip"):
+        details.append(f"WAN IP {wan['wan_ip']} ({wan.get('isp_name', 'ISP')})")
+    summary = {Status.PASS: "Internet connection healthy",
+               Status.WARN: "Internet connection degraded",
+               Status.FAIL: "Internet connection problem"}[status]
+    return CheckResult(SECTION, "Internet (WAN)", status, summary, details)
+
+
+def check_subsystems(health: list[dict]) -> CheckResult:
+    bad = [h for h in health if h.get("subsystem") in ("lan", "wlan", "vpn")
+           and h.get("status") not in ("ok", "unknown", None)]
+    if bad:
+        return CheckResult(SECTION, "LAN / Wi-Fi health", Status.WARN,
+                           "Controller reports LAN or Wi-Fi warnings",
+                           [f"{h['subsystem']}: {h.get('status')}" for h in bad])
+    wlan = next((h for h in health if h.get("subsystem") == "wlan"), {})
+    lan = next((h for h in health if h.get("subsystem") == "lan"), {})
+    details = []
+    if wlan:
+        details.append(f"Wi-Fi: {wlan.get('num_ap', '?')} APs, {wlan.get('num_user', 0)} clients")
+    if lan:
+        details.append(f"LAN: {lan.get('num_sw', '?')} switches, {lan.get('num_user', 0)} wired clients")
+    return CheckResult(SECTION, "LAN / Wi-Fi health", Status.PASS, "LAN and Wi-Fi report OK", details)
+
+
+def check_alarms(alarms: list[dict], t: Thresholds, now: float | None = None) -> CheckResult:
+    now = now or time.time()
+    cutoff = (now - t.lookback_days * 86400) * 1000
+    recent = [a for a in alarms if not a.get("archived") and a.get("time", 0) >= cutoff]
+    if not recent:
+        return CheckResult(SECTION, "Alarms", Status.PASS, f"No new alarms in the last {t.lookback_days} days")
+    counts: dict[str, int] = {}
+    for a in recent:
+        msg = a.get("msg") or a.get("key", "alarm")
+        counts[msg] = counts.get(msg, 0) + 1
+    lines = [f"{n}x {m}" for m, n in sorted(counts.items(), key=lambda kv: -kv[1])][:25]
+    return CheckResult(SECTION, "Alarms", Status.WARN, f"{len(recent)} unarchived alarms this week", lines)
+
+
+def check_backups(backups: list[dict], t: Thresholds, now: float | None = None) -> CheckResult:
+    now = now or time.time()
+    if not backups:
+        return CheckResult(SECTION, "Backups", Status.FAIL, "No auto-backups found on the controller")
+    latest = max(backups, key=lambda b: b.get("time", 0))
+    age_days = (now - latest.get("time", 0) / 1000) / 86400
+    detail = [f"Latest: {latest.get('filename', '?')} ({age_days:.1f} days old)", f"{len(backups)} backups stored"]
+    if age_days > t.backup_max_age_days:
+        return CheckResult(SECTION, "Backups", Status.FAIL,
+                           f"Last backup is {age_days:.0f} days old", detail)
+    return CheckResult(SECTION, "Backups", Status.PASS, "Recent auto-backup present", detail)
+
+
+def check_clients(clients: list[dict]) -> CheckResult:
+    wired = sum(1 for c in clients if c.get("is_wired"))
+    return CheckResult(SECTION, "Clients", Status.PASS, f"{len(clients)} clients online",
+                       [f"{wired} wired, {len(clients) - wired} wireless"])
+
+
+def run(cfg: Config) -> list[CheckResult]:
+    if not cfg.network_url:
+        return [CheckResult(SECTION, "Configuration", Status.ERROR, "UNIFI_NETWORK_URL is not set")]
+    try:
+        c = UniFiClient(cfg.network_url, cfg.network_api_key, cfg.verify_ssl, cfg.timeout)
+    except UniFiError as e:
+        return [CheckResult(SECTION, "Configuration", Status.ERROR, str(e))]
+
+    base = f"/proxy/network/api/s/{cfg.network_site}"
+    t = cfg.thresholds
+    cache: dict[str, object] = {}
+
+    def fetch(key: str, fn: Callable[[], object]):
+        if key not in cache:
+            cache[key] = fn()
+        return cache[key]
+
+    devices = lambda: fetch("dev", lambda: c.get(f"{base}/stat/device"))
+    health = lambda: fetch("health", lambda: c.get(f"{base}/stat/health"))
+
+    plan: list[tuple[str, Callable[[], CheckResult]]] = [
+        ("Controller", lambda: check_controller(c.get(f"{base}/stat/sysinfo"))),
+        ("Device status", lambda: check_offline_devices(devices())),
+        ("Device firmware", lambda: check_firmware(devices())),
+        ("Device load and restarts", lambda: check_device_resources(devices(), t)),
+        ("Internet (WAN)", lambda: check_wan(health(), t)),
+        ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
+        ("Alarms", lambda: check_alarms(c.get(f"{base}/stat/alarm"), t)),
+        ("Backups", lambda: check_backups(c.post(f"{base}/cmd/backup", {"cmd": "list-backups"}) or [], t)),
+        ("Clients", lambda: check_clients(c.get(f"{base}/stat/sta"))),
+    ]
+    return run_plan(SECTION, plan)

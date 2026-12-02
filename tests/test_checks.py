@@ -1,0 +1,107 @@
+import time
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from syscheck.checks import network as n, protect as p
+from syscheck.config import Thresholds, Config
+from syscheck.models import Status, CheckResult
+from syscheck.report import Report
+from syscheck.schedule import next_run
+
+T = Thresholds()
+NOW = time.time()
+
+
+def test_offline_devices():
+    devs = [{"name": "AP-1", "state": 1}, {"name": "SW-2", "state": 0, "model": "USW24"}]
+    r = n.check_offline_devices(devs)
+    assert r.status == Status.FAIL and "1 of 2" in r.summary and "SW-2" in r.details[0]
+    assert n.check_offline_devices(devs[:1]).status == Status.PASS
+
+
+def test_firmware():
+    r = n.check_firmware([{"name": "a", "upgradable": True, "version": "1", "upgrade_to_firmware": "2"}])
+    assert r.status == Status.WARN and "1 -> 2" in r.details[0]
+
+
+def test_device_resources():
+    devs = [{"name": "sw", "state": 1, "uptime": 3600, "system-stats": {"cpu": "95", "mem": "40"}}]
+    r = n.check_device_resources(devs, T)
+    assert r.status == Status.WARN and len(r.details) == 2
+
+
+def test_wan():
+    ok = [{"subsystem": "wan", "status": "ok"}, {"subsystem": "www", "status": "ok", "latency": 10}]
+    assert n.check_wan(ok, T).status == Status.PASS
+    down = [{"subsystem": "wan", "status": "error"}, {"subsystem": "www", "status": "error"}]
+    assert n.check_wan(down, T).status == Status.FAIL
+    slow = [{"subsystem": "www", "status": "ok", "latency": 200}]
+    assert n.check_wan(slow, T).status == Status.WARN
+
+
+def test_alarms_window():
+    alarms = [{"time": (NOW - 86400) * 1000, "msg": "Rogue AP"},
+              {"time": (NOW - 30 * 86400) * 1000, "msg": "old"},
+              {"time": NOW * 1000, "msg": "x", "archived": True}]
+    r = n.check_alarms(alarms, T, NOW)
+    assert r.status == Status.WARN and r.details == ["1x Rogue AP"]
+
+
+def test_backups():
+    assert n.check_backups([], T, NOW).status == Status.FAIL
+    fresh = [{"time": (NOW - 86400) * 1000, "filename": "a.unf"}]
+    assert n.check_backups(fresh, T, NOW).status == Status.PASS
+    stale = [{"time": (NOW - 20 * 86400) * 1000, "filename": "a.unf"}]
+    assert n.check_backups(stale, T, NOW).status == Status.FAIL
+
+
+def test_cameras_and_sensors():
+    cams = [{"name": "Lobby", "state": "CONNECTED"}, {"name": "Lot", "state": "DISCONNECTED"}]
+    assert p.check_cameras(cams).status == Status.FAIL
+    sensors = [{"name": "Door", "state": "CONNECTED", "batteryStatus": {"percentage": 10, "isLow": False}}]
+    r = p.check_sensors(sensors, T)
+    assert r.status == Status.WARN and "10%" in r.details[0]
+
+
+def test_recording_and_storage():
+    cams = [{"name": "A", "isConnected": True, "isRecording": False, "recordingSettings": {"mode": "always"}},
+            {"name": "B", "isConnected": True, "isRecording": False, "recordingSettings": {"mode": "never"}}]
+    r = p.check_recording(cams)
+    assert r.status == Status.FAIL and r.details == ["A"]
+    nvr = {"systemInfo": {"storage": {"devices": [{"model": "HDD", "size": 8e12, "healthy": "good"},
+                                                   {"model": "HDD", "size": 8e12, "healthy": "failed"}]}},
+           "storageStats": {"recordingSpace": {"total": 16e12, "used": 8e12}, "capacity": 30 * 86_400_000}}
+    assert p.check_storage(nvr, T).status == Status.FAIL
+
+
+def test_next_run_is_sunday_0530_pacific_across_dst():
+    tz = ZoneInfo("America/Los_Angeles")
+    # Wednesday Dec 2 2026 -> Sunday Dec 6 2026 05:30 PST
+    nr = next_run(datetime(2026, 12, 2, 10, 0, tzinfo=tz), 6, "05:30")
+    assert (nr.year, nr.month, nr.day, nr.hour, nr.minute) == (2026, 12, 6, 5, 30)
+    assert nr.weekday() == 6
+    # Sunday exactly at 05:30 -> next week
+    nr2 = next_run(datetime(2026, 12, 6, 5, 30, tzinfo=tz), 6, "05:30")
+    assert nr2.day == 13
+    # DST start (Mar 8 2027): still 05:30 local, now PDT
+    nr3 = next_run(datetime(2027, 3, 5, 12, 0, tzinfo=tz), 6, "05:30")
+    assert (nr3.month, nr3.day, nr3.hour) == (3, 7, 5)
+    nr4 = next_run(datetime(2027, 3, 10, 12, 0, tzinfo=tz), 6, "05:30")
+    assert nr4.utcoffset().total_seconds() == -7 * 3600 and nr4.hour == 5
+
+
+def test_report_renders():
+    rep = Report(datetime(2026, 12, 6, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles")), [
+        CheckResult("Network", "Device status", Status.FAIL, "1 of 30 offline", ["SW-2"]),
+        CheckResult("Protect", "Cameras online", Status.PASS, "All 55 online"),
+    ])
+    assert rep.overall == Status.FAIL
+    assert "1 problem(s)" in rep.title
+    assert "Needs attention" in rep.to_markdown()
+    assert "<table" in rep.to_html()
+    assert '"overall": "fail"' in rep.to_json()
+
+
+def test_run_without_config_reports_error():
+    r = n.run(Config())
+    assert r[0].status == Status.ERROR

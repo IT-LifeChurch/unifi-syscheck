@@ -1,0 +1,98 @@
+"""Configuration, read only from environment variables (never hard-code secrets)."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+
+
+def _bool(name: str, default: bool) -> bool:
+    v = os.environ.get(name)
+    if v is None or v == "":
+        return default
+    return v.strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _int(name: str, default: int) -> int:
+    v = os.environ.get(name)
+    return int(v) if v else default
+
+
+def _list(name: str) -> list[str]:
+    return [x.strip() for x in os.environ.get(name, "").split(",") if x.strip()]
+
+
+@dataclass
+class Thresholds:
+    device_cpu_warn: int = 85            # percent
+    device_mem_warn: int = 90            # percent
+    recent_restart_hours: int = 24 * 7   # uptime below this = restarted this week
+    wan_latency_warn_ms: int = 80
+    wan_loss_warn_pct: float = 2.0
+    backup_max_age_days: int = 7
+    storage_used_warn_pct: int = 90
+    retention_min_days: int = 14
+    sensor_battery_warn_pct: int = 20
+    lookback_days: int = 7
+
+
+@dataclass
+class Config:
+    # UniFi Network (Cloud Key)
+    network_url: str = ""
+    network_api_key: str = ""
+    network_site: str = "default"
+    # UniFi Protect (ENVR)
+    protect_url: str = ""
+    protect_api_key: str = ""
+    protect_username: str = ""         # optional read-only local account
+    protect_password: str = ""
+    verify_ssl: bool = False
+    timeout: int = 30
+    # Report delivery
+    report_dir: str = "reports"
+    webhook_url: str = ""              # Slack / Teams / Discord incoming webhook
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from: str = ""
+    email_to: list[str] = field(default_factory=list)
+    # Schedule
+    timezone: str = "America/Los_Angeles"
+    schedule_weekday: int = 6          # Monday=0 ... Sunday=6
+    schedule_time: str = "05:30"
+    thresholds: Thresholds = field(default_factory=Thresholds)
+
+    @classmethod
+    def from_env(cls) -> "Config":
+        t = Thresholds(
+            device_cpu_warn=_int("SYSCHECK_DEVICE_CPU_WARN", 85),
+            device_mem_warn=_int("SYSCHECK_DEVICE_MEM_WARN", 90),
+            backup_max_age_days=_int("SYSCHECK_BACKUP_MAX_AGE_DAYS", 7),
+            storage_used_warn_pct=_int("SYSCHECK_STORAGE_WARN_PCT", 90),
+            retention_min_days=_int("SYSCHECK_RETENTION_MIN_DAYS", 14),
+            sensor_battery_warn_pct=_int("SYSCHECK_SENSOR_BATTERY_WARN", 20),
+        )
+        return cls(
+            network_url=os.environ.get("UNIFI_NETWORK_URL", "").rstrip("/"),
+            network_api_key=os.environ.get("UNIFI_NETWORK_API_KEY", ""),
+            network_site=os.environ.get("UNIFI_NETWORK_SITE", "default"),
+            protect_url=os.environ.get("UNIFI_PROTECT_URL", "").rstrip("/"),
+            protect_api_key=os.environ.get("UNIFI_PROTECT_API_KEY", ""),
+            protect_username=os.environ.get("UNIFI_PROTECT_USERNAME", ""),
+            protect_password=os.environ.get("UNIFI_PROTECT_PASSWORD", ""),
+            verify_ssl=_bool("UNIFI_VERIFY_SSL", False),
+            timeout=_int("UNIFI_TIMEOUT", 30),
+            report_dir=os.environ.get("SYSCHECK_REPORT_DIR", "reports"),
+            webhook_url=os.environ.get("SYSCHECK_WEBHOOK_URL", ""),
+            smtp_host=os.environ.get("SMTP_HOST", ""),
+            smtp_port=_int("SMTP_PORT", 587),
+            smtp_user=os.environ.get("SMTP_USER", ""),
+            smtp_password=os.environ.get("SMTP_PASSWORD", ""),
+            smtp_from=os.environ.get("SMTP_FROM", ""),
+            email_to=_list("SYSCHECK_EMAIL_TO"),
+            timezone=os.environ.get("SYSCHECK_TZ", "America/Los_Angeles"),
+            schedule_weekday=_int("SYSCHECK_WEEKDAY", 6),
+            schedule_time=os.environ.get("SYSCHECK_TIME", "05:30"),
+            thresholds=t,
+        )

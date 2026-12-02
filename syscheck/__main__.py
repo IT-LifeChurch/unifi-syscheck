@@ -1,0 +1,74 @@
+"""CLI entry point.
+
+    python -m syscheck run        # run once now and deliver the report
+    python -m syscheck run --dry  # run once, print the report, deliver nothing
+    python -m syscheck schedule   # stay running; check every Sunday 05:30 Pacific
+    python -m syscheck serve      # schedule + small HTTP API for on-demand checks
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from .checks import network, protect
+from .config import Config
+from .deliver import deliver
+from .models import Status
+from .report import Report
+from .schedule import run_forever
+
+
+def run_checks(cfg: Config) -> Report:
+    started = datetime.now(ZoneInfo(cfg.timezone))
+    results = []
+    if cfg.network_url:
+        results += network.run(cfg)
+    if cfg.protect_url:
+        results += protect.run(cfg)
+    if not results:
+        logging.error("Nothing to check: set UNIFI_NETWORK_URL and/or UNIFI_PROTECT_URL")
+    return Report(started, results)
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="syscheck", description="Weekly UniFi system check")
+    sub = p.add_subparsers(dest="cmd", required=True)
+    r = sub.add_parser("run", help="run the check once now")
+    r.add_argument("--dry", action="store_true", help="print the report instead of delivering it")
+    sub.add_parser("schedule", help="run on the weekly schedule")
+    s = sub.add_parser("serve", help="weekly schedule plus an HTTP API")
+    s.add_argument("--port", type=int, default=8080)
+    args = p.parse_args(argv)
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    cfg = Config.from_env()
+
+    def job() -> Report:
+        report = run_checks(cfg)
+        deliver(report, cfg)
+        logging.info("%s", report.title)
+        return report
+
+    if args.cmd == "run":
+        report = run_checks(cfg)
+        if args.dry:
+            print(report.to_markdown())
+        else:
+            deliver(report, cfg)
+            print(report.title)
+        return 0 if report.overall == Status.PASS else 1
+
+    if args.cmd == "schedule":
+        run_forever(job, cfg.timezone, cfg.schedule_weekday, cfg.schedule_time)
+        return 0
+
+    from .api import serve
+    serve(cfg, job, args.port)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
