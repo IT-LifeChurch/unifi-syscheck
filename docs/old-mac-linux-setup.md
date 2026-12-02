@@ -29,8 +29,8 @@ fit and run Ubuntu Server 24.04 without extra drivers on wired Ethernet.
   USB boot menu press `e`, add `nomodeset` after `quiet splash`, then press F10.
 - **Power-on after an outage:** set it in macOS first (step 1). If macOS is already
   gone, this command turns it on for the 2011 and 2012 models; run it at every boot
-  by adding it to root's crontab with `@reboot`:
-  `sudo setpci -s 0:1f.0 0xa4.b=0`
+  by running `sudo crontab -e` and adding this line:
+  `@reboot /usr/bin/setpci -s 0:1f.0 0xa4.b=0`
 - No battery, so a small UPS is worth it if outages are common.
 
 ## Recommended OS
