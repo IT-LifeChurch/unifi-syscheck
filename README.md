@@ -55,6 +55,8 @@ Thresholds can be changed with environment variables (see `syscheck/config.py`).
 
    Or without Docker: `pip install -r requirements.txt && python -m syscheck serve`.
 
+   Running it on an old Mac? See [docs/old-mac-linux-setup.md](docs/old-mac-linux-setup.md).
+
 ## Commands
 
 ```bash
