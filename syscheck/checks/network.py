@@ -432,13 +432,33 @@ def check_route(devices: list[dict], spec: str, t: Thresholds) -> CheckResult:
                        data={"target": _name(dev), "hops": len(chain) - 1, "slowest_mbps": slowest})
 
 
+def _subsystem_reason(h: dict) -> str | None:
+    """Why the controller flagged a subsystem, or None if the flag can be ignored."""
+    sub, st = h.get("subsystem"), h.get("status")
+    if sub == "vpn":
+        if not (h.get("remote_user_enabled") or h.get("site_to_site_enabled")):
+            return None  # no VPN is set up; the controller still reports "error"
+        return f"vpn: {st} (a configured VPN is down or not connecting)"
+    if sub in ("lan", "wlan"):
+        kind = "switch(es)" if sub == "lan" else "access point(s)"
+        off = h.get("num_disconnected") or 0
+        pend = h.get("num_pending") or 0
+        why = []
+        if off:
+            why.append(f"{off} {kind} disconnected (see Device status)")
+        if pend:
+            why.append(f"{pend} waiting to be adopted")
+        return f"{sub}: {st}" + (f" because {', '.join(why)}" if why else "")
+    return f"{sub}: {st}"
+
+
 def check_subsystems(health: list[dict]) -> CheckResult:
-    bad = [h for h in health if h.get("subsystem") in ("lan", "wlan", "vpn")
-           and h.get("status") not in ("ok", "unknown", None)]
-    if bad:
+    flagged = [h for h in health if h.get("subsystem") in ("lan", "wlan", "vpn")
+               and h.get("status") not in ("ok", "unknown", None)]
+    reasons = [r for r in (_subsystem_reason(h) for h in flagged) if r]
+    if reasons:
         return CheckResult(SECTION, "LAN / Wi-Fi health", Status.WARN,
-                           "Controller reports LAN or Wi-Fi warnings",
-                           [f"{h['subsystem']}: {h.get('status')}" for h in bad])
+                           "Controller reports LAN, Wi-Fi or VPN warnings", reasons)
     wlan = next((h for h in health if h.get("subsystem") == "wlan"), {})
     lan = next((h for h in health if h.get("subsystem") == "lan"), {})
     details = []

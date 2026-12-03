@@ -445,3 +445,11 @@ def test_busy_link_errors_not_flagged_but_real_ones_are():
     assert ok.status == Status.PASS and "3,498 errors (under 0.001% of traffic)" in ok.details[0]
     bad = check_route(devs(1_000_000), "Gateway Pro > Main-Aggregation", t)
     assert bad.status == Status.FAIL and "port errors (0.35% of traffic)" in bad.details[0]
+
+
+def test_subsystem_reasons():
+    h = [{"subsystem": "lan", "status": "error", "num_disconnected": 1},
+         {"subsystem": "vpn", "status": "error", "remote_user_enabled": False, "site_to_site_enabled": False}]
+    r = n.check_subsystems(h)
+    assert r.status == Status.WARN and r.details == ["lan: error because 1 switch(es) disconnected (see Device status)"]
+    assert n.check_subsystems([h[1]]).status == Status.PASS
