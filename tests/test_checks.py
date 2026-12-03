@@ -371,3 +371,22 @@ def test_watcher_alerts():
     c = w.update(None, 1200)
     assert "Can't reach" in c[0][0]
     assert "reachable again" in w.update(up, 1500)[0][0]
+
+
+def test_power_flicker(tmp_path):
+    from syscheck import power
+    assert power.classify(boot=1000, last_beat=900, clean=False) == "power"
+    assert power.classify(boot=1000, last_beat=900, clean=True) == "restart"
+    assert power.classify(boot=800, last_beat=900, clean=False) is None
+    assert power.classify(None, 900, False) is None
+    devs = [{"name": "Main FOH-24", "uptime": 200}, {"name": "Gateway Pro", "uptime": 9_000_000}]
+    assert power.restarted_devices(devs, 600) == ["Main FOH-24 (up 3 min)"]
+    title, text, _ = power.build_message("power", 1000 + 300, 1000, "America/Los_Angeles", ["Main FOH-24 (up 3 min)"])
+    assert "lost power" in title and "off for about 5 min" in text and "Main FOH-24" in text
+    hb = power.Heartbeat(str(tmp_path))
+    assert hb.read() == (None, False)
+    hb.write(); hb.mark_clean()
+    last, clean = hb.read()
+    assert last and clean
+    hb.clear_clean()
+    assert hb.read()[1] is False

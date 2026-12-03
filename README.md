@@ -118,6 +118,14 @@ alert happens, it's posted as soon as the connection returns.
 - Channel: `DISCORD_WEBHOOK_ALERTS`, defaulting to the summary channel.
 - `SYSCHECK_WATCH_INTERVAL` (seconds, min 60), `SYSCHECK_WATCH=false` to turn off.
 
+### Power-flicker alerts
+
+When the Mac mini starts up after losing power, it posts **"⚡ Mac mini lost
+power and is back online"** with when it went off, how long it was off, and
+which UniFi devices restarted around the same time. A normal shutdown/restart
+posts a quieter "🔄 Mac mini restarted". This needs the Mac mini to power on by
+itself after an outage (see docs/old-mac-linux-setup.md).
+
 ### Email
 
 Two emails go out after each run:

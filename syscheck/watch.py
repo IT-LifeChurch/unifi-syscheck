@@ -152,5 +152,10 @@ def run(cfg: Config, stop: threading.Event | None = None) -> None:
 
 
 def start_background(cfg: Config) -> None:
+    from . import power
+    try:
+        power.start(cfg)
+    except Exception:
+        log.exception("power-flicker detection failed to start")
     if cfg.watch_enabled:
         threading.Thread(target=run, args=(cfg,), daemon=True, name="watcher").start()
