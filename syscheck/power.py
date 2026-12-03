@@ -115,8 +115,14 @@ def start(cfg) -> None:
     last, clean = hb.read()
     boot = boot_time()
     kind = classify(boot, last, clean)
-    hb.clear_clean()
-    hb.write()
+    log.info("Power check: computer booted %s, service last seen %s, clean shutdown=%s -> %s",
+             _fmt(boot, cfg.timezone) if boot else "unknown",
+             _fmt(last, cfg.timezone) if last else "never (first run)", clean, kind or "no alert")
+    try:
+        hb.clear_clean()
+        hb.write()
+    except OSError as e:
+        log.error("Power check can't write to %s (%s); power alerts won't work until that's fixed", hb.dir, e)
 
     def on_term(signum, frame):
         hb.mark_clean()
