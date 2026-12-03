@@ -121,7 +121,9 @@ class Config:
             email_to=_list("SYSCHECK_EMAIL_TO"),
             summary_email_to=_list("SYSCHECK_SUMMARY_EMAIL_TO"),
             summary_checks=_list("SYSCHECK_SUMMARY_CHECKS") or list(DEFAULT_SUMMARY_CHECKS),
-            routes=_list("SYSCHECK_ROUTES"),
+            # Routes are separated by ";" and hops by ">", e.g.
+            # "Gateway Pro > Main-Aggregation > Main FOH-24; Gateway Pro > ... > Studio - 24"
+            routes=[r.strip() for r in os.environ.get("SYSCHECK_ROUTES", "").split(";") if r.strip()],
             timezone=os.environ.get("SYSCHECK_TZ", "America/Los_Angeles"),
             schedule_weekday=_int("SYSCHECK_WEEKDAY", 6),
             schedule_time=os.environ.get("SYSCHECK_TIME", "05:30"),

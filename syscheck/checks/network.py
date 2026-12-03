@@ -316,8 +316,20 @@ def find_device(devices: list[dict], wanted: str) -> dict | None:
     return partial[0] if len(partial) == 1 else None
 
 
-def check_route(devices: list[dict], target: str, t: Thresholds) -> CheckResult:
-    """Hop-by-hop path from the gateway down to one named device."""
+def _same_name(a: str, b: str) -> bool:
+    from difflib import SequenceMatcher
+    na, nb = _norm(a), _norm(b)
+    return na == nb or SequenceMatcher(None, na, nb).ratio() >= 0.85
+
+
+def check_route(devices: list[dict], spec: str, t: Thresholds) -> CheckResult:
+    """Hop-by-hop path from the gateway down to one named device.
+    spec is either a device name, or the expected path "Gateway Pro > Main-Aggregation > Main FOH-24";
+    with a path, the route also fails if the live path differs (e.g. a cable moved or a failover)."""
+    expected = [x.strip() for x in str(spec).split(">") if x.strip()]
+    target = expected[-1] if expected else str(spec)
+    if len(expected) < 2:
+        expected = []
     name = f"Route: gateway -> {target}"
     by_mac = {str(d.get("mac", "")).lower(): d for d in devices if d.get("mac")}
     dev = find_device(devices, target)
@@ -368,6 +380,11 @@ def check_route(devices: list[dict], target: str, t: Thresholds) -> CheckResult:
             hops.insert(0, f"(path above {_name(top)} could not be traced)")
     if not hops:
         return CheckResult(SECTION, name, Status.WARN, f"No uplink path found for {_name(dev)}")
+    if expected:
+        actual = [_name(d) for d in chain]
+        if len(actual) != len(expected) or not all(_same_name(a, e) for a, e in zip(actual, expected)):
+            status = Status.FAIL
+            hops.insert(0, "Path changed ❌ expected " + " > ".join(expected) + "; actual " + " > ".join(actual))
     slowest = min((s for s in ((c.get("uplink") or {}).get("speed") for c in chain[1:])
                    if isinstance(s, (int, float)) and s > 0), default=None)
     summary = (f"{len(chain) - 1} hop(s), slowest {_fmt_speed(slowest)}, all OK" if status == Status.PASS
@@ -521,7 +538,8 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Speed tests (last 7 days)", lambda: speedtest_history_check(c, base, cfg)),
         ("Device connections", lambda: check_links(devices(), t)),
         ("Link speeds", lambda: check_link_map(devices(), t)),
-        *[(f"Route: gateway -> {r}", (lambda r=r: check_route(devices(), r, t))) for r in cfg.routes],
+        *[(f"Route: gateway -> {r.split('>')[-1].strip()}", (lambda r=r: check_route(devices(), r, t)))
+          for r in cfg.routes],
         ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
         ("Alarms", lambda: alarms_check(c, base, t)),
         ("Backups", lambda: backups_check(c, base, t)),

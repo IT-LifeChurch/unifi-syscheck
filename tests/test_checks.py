@@ -254,3 +254,12 @@ def test_speedtest_history():
     assert r.status == Status.WARN and "2 of 7" in r.summary
     assert sum("slow download" in d for d in r.details) == 2
     assert n.check_speedtest_history([], T, now=NOW).status == Status.WARN
+
+
+def test_route_expected_path():
+    ok = n.check_route(ROUTE_DEVS, "Gateway Pro > Main-Aggregation > Main FOH-24", T)
+    assert ok.status == Status.PASS, ok.details
+    typo = n.check_route(ROUTE_DEVS, "Gateway Pro > Main Agregation > Main FOH-24", T)
+    assert typo.status == Status.PASS
+    moved = n.check_route(ROUTE_DEVS, "Gateway Pro > Main-Aggregation > Dome-Aggregation > Main FOH-24", T)
+    assert moved.status == Status.FAIL and moved.details[0].startswith("Path changed")
