@@ -168,3 +168,21 @@ def test_links():
     ok = [{"name": "sw", "state": 1, "uplink": {"type": "wire", "speed": 1000},
            "port_table": [{"port_idx": 1, "up": True, "speed": 1000, "full_duplex": True}]}]
     assert n.check_links(ok, T).status == Status.PASS
+
+
+def test_link_map():
+    devs = [
+        {"name": "Gateway Pro", "type": "uxg", "state": 1, "mac": "aa"},
+        {"name": "Main-Aggregation", "state": 1, "mac": "bb",
+         "uplink": {"uplink_mac": "AA", "uplink_remote_port": 1, "speed": 10000, "max_speed": 10000}},
+        {"name": "Dome-Aggregation", "state": 1, "mac": "cc",
+         "uplink": {"uplink_mac": "bb", "uplink_remote_port": 5, "speed": 1000, "max_speed": 10000}},
+        {"name": "Dome AP 3", "state": 1, "mac": "dd",
+         "uplink": {"uplink_mac": "cc", "uplink_remote_port": 8, "speed": 1000}},
+    ]
+    r = n.check_link_map(devs)
+    assert r.status == Status.WARN
+    text = "\n".join(r.details)
+    assert "Dome-Aggregation -> Main-Aggregation port 5: 1 Gbps (capable of 10 Gbps)" in text
+    assert "Dome AP 3 -> Dome-Aggregation port 8: 1 Gbps; slowest link to gateway 1 Gbps over 3 hops" in text
+    assert not any(l.startswith("Gateway Pro") for l in r.details)

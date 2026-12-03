@@ -186,6 +186,60 @@ def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
                        "All uplinks at full speed, no port errors or PoE faults", info)
 
 
+def _fmt_speed(mbps) -> str:
+    if not isinstance(mbps, (int, float)) or mbps <= 0:
+        return "?"
+    return f"{mbps / 1000:g} Gbps" if mbps >= 1000 else f"{mbps:g} Mbps"
+
+
+def check_link_map(devices: list[dict]) -> CheckResult:
+    """Every UniFi device's link to its upstream switch, and its slowest link back to the gateway."""
+    by_mac = {str(d.get("mac", "")).lower(): d for d in devices if d.get("mac")}
+
+    def uplink(d):
+        return d.get("uplink") or {}
+
+    def parent(d):
+        return by_mac.get(str(uplink(d).get("uplink_mac", "")).lower())
+
+    lines, slow = [], []
+    for d in sorted(devices, key=_name):
+        if d.get("state") != 1:
+            continue
+        up = uplink(d)
+        par = parent(d)
+        if not up or (par is None and not up.get("uplink_device_name")):
+            if d.get("type") in ("ugw", "udm", "uxg") or not up:
+                continue  # the gateway itself, or no uplink info
+        speed = up.get("speed")
+        via = "wireless mesh" if up.get("type") == "wireless" else _fmt_speed(speed)
+        pname = _name(par) if par else up.get("uplink_device_name", "upstream device")
+        port = up.get("uplink_remote_port")
+        line = f"{_name(d)} -> {pname}" + (f" port {port}" if port else "") + f": {via}"
+        max_speed = up.get("max_speed")
+        if isinstance(speed, (int, float)) and isinstance(max_speed, (int, float)) and 0 < speed < max_speed:
+            line += f" (capable of {_fmt_speed(max_speed)})"
+            slow.append(_name(d))
+        # Walk to the gateway and find the slowest hop.
+        hops, cur, seen, bottleneck = 0, d, set(), None
+        while cur is not None and id(cur) not in seen and hops < 15:
+            seen.add(id(cur))
+            sp = uplink(cur).get("speed")
+            if isinstance(sp, (int, float)) and sp > 0:
+                bottleneck = sp if bottleneck is None else min(bottleneck, sp)
+            cur = parent(cur)
+            if cur is not None:
+                hops += 1
+        if hops > 1 and bottleneck:
+            line += f"; slowest link to gateway {_fmt_speed(bottleneck)} over {hops} hops"
+        lines.append(line)
+    if slow:
+        return CheckResult(SECTION, "Link speeds", Status.WARN,
+                           f"{len(slow)} device(s) linked below their top speed", lines)
+    return CheckResult(SECTION, "Link speeds", Status.PASS,
+                       f"{len(lines)} device links listed; all at their expected speed", lines)
+
+
 def check_subsystems(health: list[dict]) -> CheckResult:
     bad = [h for h in health if h.get("subsystem") in ("lan", "wlan", "vpn")
            and h.get("status") not in ("ok", "unknown", None)]
@@ -329,6 +383,7 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Internet (WAN)", lambda: check_wan(health(), t)),
         ("Internet speed test", lambda: check_speedtest(health(), t)),
         ("Device connections", lambda: check_links(devices(), t)),
+        ("Link speeds", lambda: check_link_map(devices())),
         ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
         ("Alarms", lambda: alarms_check(c, base, t)),
         ("Backups", lambda: backups_check(c, base, t)),
