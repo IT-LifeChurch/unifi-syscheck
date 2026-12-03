@@ -29,7 +29,10 @@ log = logging.getLogger(__name__)
 def serve(cfg: Config, job: Callable[[], Report], port: int) -> None:
     token = os.environ.get("SYSCHECK_API_TOKEN", "")
     if not token:
-        raise SystemExit("Set SYSCHECK_API_TOKEN before starting the API")
+        # No token: keep the weekly schedule running, just without the HTTP API.
+        log.warning("SYSCHECK_API_TOKEN is not set; running the weekly schedule without the HTTP API")
+        run_forever(job, cfg.timezone, cfg.schedule_weekday, cfg.schedule_time)
+        return
     lock = threading.Lock()
 
     def locked_job() -> Report | None:
