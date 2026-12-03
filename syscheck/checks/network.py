@@ -238,6 +238,79 @@ def check_link_map(devices: list[dict], t: Thresholds) -> CheckResult:
     return CheckResult(SECTION, "Link speeds", Status.PASS, summary_ok)
 
 
+def _norm(x: str) -> str:
+    return "".join(ch for ch in str(x).lower() if ch.isalnum())
+
+
+def find_device(devices: list[dict], wanted: str) -> dict | None:
+    """Exact name match first (ignoring case/punctuation), then a unique partial match."""
+    w = _norm(wanted)
+    exact = [d for d in devices if _norm(_name(d)) == w]
+    if exact:
+        return exact[0]
+    partial = [d for d in devices if w and w in _norm(_name(d))]
+    return partial[0] if len(partial) == 1 else None
+
+
+def check_route(devices: list[dict], target: str, t: Thresholds) -> CheckResult:
+    """Hop-by-hop path from the gateway down to one named device."""
+    name = f"Route: gateway -> {target}"
+    by_mac = {str(d.get("mac", "")).lower(): d for d in devices if d.get("mac")}
+    dev = find_device(devices, target)
+    if dev is None:
+        close = sorted(_name(d) for d in devices if any(tok in _norm(_name(d)) for tok in
+                                                         [_norm(x) for x in str(target).split() if len(x) > 2]))
+        return CheckResult(SECTION, name, Status.WARN, f'No device named "{target}" found',
+                           [f"Did you mean: {', '.join(close[:8])}"] if close else [])
+    # Build chain device -> ... -> gateway, then reverse.
+    chain, cur, seen = [], dev, set()
+    while cur is not None and id(cur) not in seen and len(chain) < 15:
+        seen.add(id(cur))
+        chain.append(cur)
+        cur = by_mac.get(str((cur.get("uplink") or {}).get("uplink_mac", "")).lower())
+    chain.reverse()
+    hops, status = [], Status.PASS
+    for parent, child in zip(chain, chain[1:]):
+        up = child.get("uplink") or {}
+        pport_idx = up.get("uplink_remote_port")
+        pport = next((p for p in parent.get("port_table") or [] if p.get("port_idx") == pport_idx), {})
+        speed = up.get("speed") or pport.get("speed")
+        media = pport.get("media") or up.get("media") or ""
+        errs = (pport.get("rx_errors") or 0) + (pport.get("tx_errors") or 0)
+        need = t.sfp_min_mbps if _is_sfp(pport) else t.link_min_mbps
+        flags = []
+        if child.get("state") != 1:
+            flags.append("DEVICE OFFLINE")
+        if up.get("type") == "wireless":
+            flags.append("wireless mesh, not cable")
+        elif isinstance(speed, (int, float)) and 0 < speed < need:
+            flags.append(f"below required {_fmt_speed(need)}")
+        if up.get("full_duplex") is False or pport.get("full_duplex") is False:
+            flags.append("half duplex")
+        if errs >= t.port_error_warn:
+            flags.append(f"{errs:,} port errors")
+        if flags:
+            status = Status.FAIL
+        left = f"{_name(parent)}" + (f" port {pport_idx}" if pport_idx else "")
+        right = f"{_name(child)}" + (f" port {up['port_idx']}" if up.get("port_idx") else "")
+        hop = f"{left} -> {right}: {_fmt_speed(speed)}" + (f" {media}" if media else "")
+        hop += f", {errs:,} errors" if errs else ", no errors"
+        hop += (" ❌ " + "; ".join(flags)) if flags else " ✅"
+        hops.append(hop)
+    if chain and chain[0].get("type") not in ("ugw", "udm", "uxg") and not chain[0].get("uplink", {}).get("type") == "wire_gateway":
+        top = chain[0]
+        if (top.get("uplink") or {}).get("uplink_mac"):
+            status = Status.WARN if status == Status.PASS else status
+            hops.insert(0, f"(path above {_name(top)} could not be traced)")
+    if not hops:
+        return CheckResult(SECTION, name, Status.WARN, f"No uplink path found for {_name(dev)}")
+    slowest = min((s for s in ((c.get("uplink") or {}).get("speed") for c in chain[1:])
+                   if isinstance(s, (int, float)) and s > 0), default=None)
+    summary = (f"{len(chain) - 1} hop(s), slowest {_fmt_speed(slowest)}, all OK" if status == Status.PASS
+               else f"{len(chain) - 1} hop(s): problem on the route")
+    return CheckResult(SECTION, name, status, summary, hops)
+
+
 def check_subsystems(health: list[dict]) -> CheckResult:
     bad = [h for h in health if h.get("subsystem") in ("lan", "wlan", "vpn")
            and h.get("status") not in ("ok", "unknown", None)]
@@ -382,6 +455,7 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Internet speed test", lambda: check_speedtest(health(), t)),
         ("Device connections", lambda: check_links(devices(), t)),
         ("Link speeds", lambda: check_link_map(devices(), t)),
+        *[(f"Route: gateway -> {r}", (lambda r=r: check_route(devices(), r, t))) for r in cfg.routes],
         ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
         ("Alarms", lambda: alarms_check(c, base, t)),
         ("Backups", lambda: backups_check(c, base, t)),

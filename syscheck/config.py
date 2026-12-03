@@ -42,6 +42,14 @@ class Thresholds:
     sfp_min_mbps: int = 10000            # every active SFP/SFP+ port
 
 
+# Checks whose one-line result is always shown in the summary email
+# (in addition to every problem). Override with SYSCHECK_SUMMARY_CHECKS.
+DEFAULT_SUMMARY_CHECKS = (
+    "Device status", "Link speeds", "Internet (WAN)", "Internet speed test",
+    "Clients", "Backups", "Cameras online",
+)
+
+
 @dataclass
 class Config:
     # UniFi Network (Cloud Key)
@@ -65,7 +73,10 @@ class Config:
     smtp_user: str = ""
     smtp_password: str = ""
     smtp_from: str = ""
-    email_to: list[str] = field(default_factory=list)
+    email_to: list[str] = field(default_factory=list)           # full report
+    summary_email_to: list[str] = field(default_factory=list)   # short summary
+    summary_checks: list[str] = field(default_factory=lambda: list(DEFAULT_SUMMARY_CHECKS))
+    routes: list[str] = field(default_factory=list)              # device names to trace from the gateway
     # Schedule
     timezone: str = "America/Los_Angeles"
     schedule_weekday: int = 6          # Monday=0 ... Sunday=6
@@ -108,6 +119,9 @@ class Config:
             smtp_password=os.environ.get("SMTP_PASSWORD", ""),
             smtp_from=os.environ.get("SMTP_FROM", ""),
             email_to=_list("SYSCHECK_EMAIL_TO"),
+            summary_email_to=_list("SYSCHECK_SUMMARY_EMAIL_TO"),
+            summary_checks=_list("SYSCHECK_SUMMARY_CHECKS") or list(DEFAULT_SUMMARY_CHECKS),
+            routes=_list("SYSCHECK_ROUTES"),
             timezone=os.environ.get("SYSCHECK_TZ", "America/Los_Angeles"),
             schedule_weekday=_int("SYSCHECK_WEEKDAY", 6),
             schedule_time=os.environ.get("SYSCHECK_TIME", "05:30"),

@@ -191,3 +191,51 @@ def test_link_map():
     good = [devs[0], {"name": "sw", "state": 1, "mac": "ff", "uplink": {"uplink_mac": "aa", "speed": 10000}}]
     rg = n.check_link_map(good, T)
     assert rg.status == Status.PASS and "1 device uplinks" in rg.summary and "1 active SFP" in rg.summary
+
+
+def test_summary_report():
+    rep = Report(datetime(2026, 12, 6, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles")), [
+        CheckResult("Network", "Device status", Status.FAIL, "1 of 34 offline", ["Dome AP 3"]),
+        CheckResult("Network", "Clients", Status.PASS, "222 clients online", ["150 wired"]),
+        CheckResult("Network", "Controller", Status.PASS, "Network 11.0 is up"),
+    ])
+    md = rep.to_summary_markdown(["Clients", "Device status"])
+    assert "UniFi weekly summary" in md and "Dome AP 3" in md and "222 clients online" in md
+    assert "Controller" not in md and "150 wired" not in md
+    assert "<table" in rep.to_summary_html(["Clients"])
+
+
+ROUTE_DEVS = [
+    {"name": "Gateway Pro", "type": "uxg", "state": 1, "mac": "aa",
+     "port_table": [{"port_idx": 9, "up": True, "media": "SFP+", "speed": 10000}]},
+    {"name": "Main-Aggregation", "state": 1, "mac": "bb",
+     "uplink": {"uplink_mac": "aa", "uplink_remote_port": 9, "port_idx": 1, "speed": 10000, "full_duplex": True},
+     "port_table": [{"port_idx": 4, "up": True, "media": "SFP+", "speed": 10000},
+                    {"port_idx": 6, "up": True, "media": "SFP+", "speed": 1000, "rx_errors": 20}]},
+    {"name": "Main FOH-24", "state": 1, "mac": "cc",
+     "uplink": {"uplink_mac": "bb", "uplink_remote_port": 4, "port_idx": 25, "speed": 10000}},
+    {"name": "Dome FOH", "state": 1, "mac": "dd",
+     "uplink": {"uplink_mac": "bb", "uplink_remote_port": 6, "port_idx": 26, "speed": 1000}},
+]
+
+
+def test_route_ok_and_fuzzy_name():
+    r = n.check_route(ROUTE_DEVS, "FOH24", T)
+    assert r.status == Status.PASS, r.details
+    assert r.details == ["Gateway Pro port 9 -> Main-Aggregation port 1: 10 Gbps SFP+, no errors ✅",
+                         "Main-Aggregation port 4 -> Main FOH-24 port 25: 10 Gbps SFP+, no errors ✅"]
+    assert "2 hop(s), slowest 10 Gbps" in r.summary
+
+
+def test_route_flags_slow_sfp_and_missing():
+    r = n.check_route(ROUTE_DEVS, "dome foh", T)
+    assert r.status == Status.FAIL and "below required 10 Gbps" in r.details[-1]
+    m = n.check_route(ROUTE_DEVS, "Lobby switch", T)
+    assert m.status == Status.WARN and "No device named" in m.summary
+
+
+def test_summary_includes_routes():
+    rep = Report(datetime(2026, 12, 6, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles")),
+                 [n.check_route(ROUTE_DEVS, "Main FOH-24", T)])
+    md = rep.to_summary_markdown([])
+    assert "## Routes" in md and "gateway -> Main FOH-24" in md and "port 25" in md

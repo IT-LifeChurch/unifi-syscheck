@@ -25,18 +25,29 @@ def save(report: Report, cfg: Config) -> Path:
     return stem.with_suffix(".html")
 
 
-def send_email(report: Report, cfg: Config) -> None:
+def _send_mail(cfg: Config, to: list[str], subject: str, text: str, html_body: str) -> None:
     msg = EmailMessage()
-    msg["Subject"] = report.title
+    msg["Subject"] = subject
     msg["From"] = cfg.smtp_from or cfg.smtp_user
-    msg["To"] = ", ".join(cfg.email_to)
-    msg.set_content(report.to_markdown())
-    msg.add_alternative(report.to_html(), subtype="html")
+    msg["To"] = ", ".join(to)
+    msg.set_content(text)
+    msg.add_alternative(html_body, subtype="html")
     with smtplib.SMTP(cfg.smtp_host, cfg.smtp_port, timeout=60) as s:
         s.starttls()
         if cfg.smtp_user:
             s.login(cfg.smtp_user, cfg.smtp_password)
         s.send_message(msg)
+
+
+def send_email(report: Report, cfg: Config) -> None:
+    """Email 1: the full breakdown."""
+    _send_mail(cfg, cfg.email_to, report.title, report.to_markdown(), report.to_html())
+
+
+def send_summary_email(report: Report, cfg: Config) -> None:
+    """Email 2: problems plus a few key results."""
+    _send_mail(cfg, cfg.summary_email_to, report.summary_title(),
+               report.to_summary_markdown(cfg.summary_checks), report.to_summary_html(cfg.summary_checks))
 
 
 def send_webhook(report: Report, cfg: Config) -> None:
@@ -62,6 +73,12 @@ def deliver(report: Report, cfg: Config) -> list[str]:
             log.info("Report emailed to %d recipient(s)", len(cfg.email_to))
         except Exception as e:
             errors.append(f"email: {e}")
+    if cfg.smtp_host and cfg.summary_email_to:
+        try:
+            send_summary_email(report, cfg)
+            log.info("Summary emailed to %d recipient(s)", len(cfg.summary_email_to))
+        except Exception as e:
+            errors.append(f"summary email: {e}")
     if cfg.webhook_url:
         try:
             send_webhook(report, cfg)

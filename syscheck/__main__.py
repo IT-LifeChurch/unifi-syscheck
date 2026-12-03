@@ -38,6 +38,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run", help="run the check once now")
     r.add_argument("--dry", action="store_true", help="print the report instead of delivering it")
+    r.add_argument("--summary", action="store_true", help="with --dry, print the short summary email instead")
     sub.add_parser("schedule", help="run on the weekly schedule")
     s = sub.add_parser("serve", help="weekly schedule plus an HTTP API")
     s.add_argument("--port", type=int, default=8080)
@@ -55,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "run":
         report = run_checks(cfg)
         if args.dry:
-            print(report.to_markdown())
+            print(report.to_summary_markdown(cfg.summary_checks) if args.summary else report.to_markdown())
         else:
             deliver(report, cfg)
             print(report.title)
