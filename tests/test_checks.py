@@ -152,37 +152,42 @@ def test_speedtest():
 def test_links():
     devs = [
         {"name": "Dome AP 1", "type": "uap", "state": 1, "satisfaction": 55,
-         "uplink": {"type": "wire", "speed": 100, "full_duplex": True}},
+         "uplink": {"type": "wire", "speed": 1000, "full_duplex": True}},
         {"name": "FOH-24", "type": "usw", "state": 1, "uplink": {"type": "wire", "speed": 10000},
          "port_table": [
              {"port_idx": 3, "up": True, "speed": 1000, "full_duplex": True, "rx_errors": 5000, "tx_errors": 0},
-             {"port_idx": 4, "up": True, "speed": 100, "full_duplex": True},
              {"port_idx": 5, "up": False, "poe_enable": True, "poe_good": False},
          ]},
     ]
     r = n.check_links(devs, T)
-    assert r.status == Status.WARN
     text = " ".join(r.details)
-    assert "uplink only 100 Mbps" in text and "5,000 errors" in text and "PoE fault" in text and "55%" in text
-    assert "1 active ports running below 1 Gbps" in text
-    ok = [{"name": "sw", "state": 1, "uplink": {"type": "wire", "speed": 1000},
-           "port_table": [{"port_idx": 1, "up": True, "speed": 1000, "full_duplex": True}]}]
+    assert r.status == Status.WARN and "5,000 errors" in text and "PoE fault" in text and "55%" in text
+    ok = [{"name": "sw", "state": 1, "port_table": [{"port_idx": 1, "up": True, "speed": 1000, "full_duplex": True}]}]
     assert n.check_links(ok, T).status == Status.PASS
 
 
 def test_link_map():
     devs = [
-        {"name": "Gateway Pro", "type": "uxg", "state": 1, "mac": "aa"},
+        {"name": "Gateway Pro", "type": "uxg", "state": 1, "mac": "aa",
+         "port_table": [{"port_idx": 9, "up": True, "media": "SFP+", "speed": 10000}]},
         {"name": "Main-Aggregation", "state": 1, "mac": "bb",
-         "uplink": {"uplink_mac": "AA", "uplink_remote_port": 1, "speed": 10000, "max_speed": 10000}},
+         "uplink": {"uplink_mac": "AA", "uplink_remote_port": 9, "speed": 10000},
+         "port_table": [{"port_idx": 5, "up": True, "media": "SFP+", "speed": 1000},
+                        {"port_idx": 6, "up": False, "media": "SFP+", "speed": 0}]},
         {"name": "Dome-Aggregation", "state": 1, "mac": "cc",
-         "uplink": {"uplink_mac": "bb", "uplink_remote_port": 5, "speed": 1000, "max_speed": 10000}},
+         "uplink": {"uplink_mac": "bb", "uplink_remote_port": 3, "speed": 100}},
         {"name": "Dome AP 3", "state": 1, "mac": "dd",
          "uplink": {"uplink_mac": "cc", "uplink_remote_port": 8, "speed": 1000}},
+        {"name": "Lobby printer switch", "state": 1, "mac": "ee",
+         "uplink": {"uplink_mac": "bb", "speed": 1000}},
     ]
-    r = n.check_link_map(devs)
-    assert r.status == Status.WARN
+    r = n.check_link_map(devs, T)
+    assert r.status == Status.FAIL
     text = "\n".join(r.details)
-    assert "Dome-Aggregation -> Main-Aggregation port 5: 1 Gbps (capable of 10 Gbps)" in text
-    assert "Dome AP 3 -> Dome-Aggregation port 8: 1 Gbps; slowest link to gateway 1 Gbps over 3 hops" in text
-    assert not any(l.startswith("Gateway Pro") for l in r.details)
+    assert "Main-Aggregation port 5: SFP at 1 Gbps (needs 10 Gbps)" in text
+    assert "Dome-Aggregation: uplink to Main-Aggregation port 3 at 100 Mbps (needs 1 Gbps+)" in text
+    assert "Dome AP 3: path to gateway limited by slow uplink at Dome-Aggregation" in text
+    assert "Lobby printer switch" not in text and "port 6" not in text
+    good = [devs[0], {"name": "sw", "state": 1, "mac": "ff", "uplink": {"uplink_mac": "aa", "speed": 10000}}]
+    rg = n.check_link_map(good, T)
+    assert rg.status == Status.PASS and "1 device uplinks" in rg.summary and "1 active SFP" in rg.summary

@@ -144,18 +144,13 @@ def check_speedtest(health: list[dict], t: Thresholds, now: float | None = None)
 
 
 def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
-    """Per-device connection quality: uplink speed, duplex, port errors, PoE, AP experience."""
+    """Per-device connection quality: duplex, port errors, PoE, AP experience."""
     lines: list[str] = []
-    slow_ports = 0
     for d in devices:
         if d.get("state") != 1:
             continue
         name = _name(d)
         up = d.get("uplink") or {}
-        if up.get("type") == "wireless":
-            lines.append(f"{name}: connected by wireless mesh, not cable")
-        elif isinstance(up.get("speed"), (int, float)) and 0 < up["speed"] < 1000:
-            lines.append(f"{name}: uplink only {up['speed']} Mbps (expected 1 Gbps or more; check cable/port)")
         if up.get("full_duplex") is False:
             lines.append(f"{name}: uplink is half duplex")
         for p in d.get("port_table") or []:
@@ -169,21 +164,16 @@ def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
                 lines.append(f"{pname}: {errs:,} errors (possible bad cable)")
             if p.get("full_duplex") is False:
                 lines.append(f"{pname}: half duplex at {p.get('speed')} Mbps")
-            if p.get("is_uplink") and isinstance(p.get("speed"), (int, float)) and 0 < p["speed"] < 1000:
-                lines.append(f"{pname}: uplink port only {p['speed']} Mbps")
-            if isinstance(p.get("speed"), (int, float)) and 0 < p["speed"] < 1000:
-                slow_ports += 1
             if p.get("poe_enable") and p.get("poe_good") is False:
                 lines.append(f"{pname}: PoE fault")
         sat = d.get("satisfaction")
         if d.get("type") == "uap" and isinstance(sat, (int, float)) and 0 <= sat < t.ap_satisfaction_warn:
             lines.append(f"{name}: Wi-Fi experience {sat:.0f}% (weak signal or interference)")
-    info = [f"{slow_ports} active ports running below 1 Gbps (normal for printers, phones and some cameras)"] if slow_ports else []
     if lines:
         return CheckResult(SECTION, "Device connections", Status.WARN,
-                           f"{len(lines)} connection issue(s) found", sorted(set(lines)) + info)
+                           f"{len(lines)} connection issue(s) found", sorted(set(lines)))
     return CheckResult(SECTION, "Device connections", Status.PASS,
-                       "All uplinks at full speed, no port errors or PoE faults", info)
+                       "No port errors, duplex problems or PoE faults")
 
 
 def _fmt_speed(mbps) -> str:
@@ -192,52 +182,60 @@ def _fmt_speed(mbps) -> str:
     return f"{mbps / 1000:g} Gbps" if mbps >= 1000 else f"{mbps:g} Mbps"
 
 
-def check_link_map(devices: list[dict]) -> CheckResult:
-    """Every UniFi device's link to its upstream switch, and its slowest link back to the gateway."""
+def _is_sfp(p: dict) -> bool:
+    return "SFP" in str(p.get("media", "")).upper() or bool(p.get("sfp_found"))
+
+
+def check_link_map(devices: list[dict], t: Thresholds) -> CheckResult:
+    """Speed rules for infrastructure (clients excluded):
+    - every UniFi device's path back to the gateway is at least t.link_min_mbps
+    - every active SFP/SFP+ port runs at t.sfp_min_mbps
+    Lists only the links that break a rule."""
     by_mac = {str(d.get("mac", "")).lower(): d for d in devices if d.get("mac")}
+    uplink = lambda d: d.get("uplink") or {}
+    parent = lambda d: by_mac.get(str(uplink(d).get("uplink_mac", "")).lower())
+    problems: list[str] = []
+    checked_devices = checked_sfp = 0
 
-    def uplink(d):
-        return d.get("uplink") or {}
-
-    def parent(d):
-        return by_mac.get(str(uplink(d).get("uplink_mac", "")).lower())
-
-    lines, slow = [], []
     for d in sorted(devices, key=_name):
         if d.get("state") != 1:
             continue
+        name = _name(d)
         up = uplink(d)
-        par = parent(d)
-        if not up or (par is None and not up.get("uplink_device_name")):
-            if d.get("type") in ("ugw", "udm", "uxg") or not up:
-                continue  # the gateway itself, or no uplink info
-        speed = up.get("speed")
-        via = "wireless mesh" if up.get("type") == "wireless" else _fmt_speed(speed)
-        pname = _name(par) if par else up.get("uplink_device_name", "upstream device")
-        port = up.get("uplink_remote_port")
-        line = f"{_name(d)} -> {pname}" + (f" port {port}" if port else "") + f": {via}"
-        max_speed = up.get("max_speed")
-        if isinstance(speed, (int, float)) and isinstance(max_speed, (int, float)) and 0 < speed < max_speed:
-            line += f" (capable of {_fmt_speed(max_speed)})"
-            slow.append(_name(d))
-        # Walk to the gateway and find the slowest hop.
-        hops, cur, seen, bottleneck = 0, d, set(), None
-        while cur is not None and id(cur) not in seen and hops < 15:
-            seen.add(id(cur))
-            sp = uplink(cur).get("speed")
-            if isinstance(sp, (int, float)) and sp > 0:
-                bottleneck = sp if bottleneck is None else min(bottleneck, sp)
-            cur = parent(cur)
-            if cur is not None:
-                hops += 1
-        if hops > 1 and bottleneck:
-            line += f"; slowest link to gateway {_fmt_speed(bottleneck)} over {hops} hops"
-        lines.append(line)
-    if slow:
-        return CheckResult(SECTION, "Link speeds", Status.WARN,
-                           f"{len(slow)} device(s) linked below their top speed", lines)
-    return CheckResult(SECTION, "Link speeds", Status.PASS,
-                       f"{len(lines)} device links listed; all at their expected speed", lines)
+        if up:
+            checked_devices += 1
+            if up.get("type") == "wireless":
+                problems.append(f"{name}: connected by wireless mesh instead of cable")
+            sp = up.get("speed")
+            if isinstance(sp, (int, float)) and 0 < sp < t.link_min_mbps:
+                par = parent(d)
+                where = (f" to {_name(par)}" if par else "") + (f" port {up['uplink_remote_port']}" if up.get("uplink_remote_port") else "")
+                problems.append(f"{name}: uplink{where} at {_fmt_speed(sp)} (needs {_fmt_speed(t.link_min_mbps)}+)")
+            # slowest hop further up the chain
+            cur, seen, hop_problem = parent(d), set(), None
+            while cur is not None and id(cur) not in seen:
+                seen.add(id(cur))
+                hs = uplink(cur).get("speed")
+                if isinstance(hs, (int, float)) and 0 < hs < t.link_min_mbps:
+                    hop_problem = _name(cur)
+                cur = parent(cur)
+            if hop_problem:
+                problems.append(f"{name}: path to gateway limited by slow uplink at {hop_problem}")
+        for p in d.get("port_table") or []:
+            if not (p.get("up") and _is_sfp(p)):
+                continue
+            checked_sfp += 1
+            sp = p.get("speed")
+            if isinstance(sp, (int, float)) and 0 < sp < t.sfp_min_mbps:
+                label = f" ({p['name']})" if p.get("name") and not str(p["name"]).lower().startswith(("port ", "sfp")) else ""
+                problems.append(f"{name} port {p.get('port_idx')}{label}: SFP at {_fmt_speed(sp)} (needs {_fmt_speed(t.sfp_min_mbps)})")
+
+    summary_ok = (f"All {checked_devices} device uplinks at {_fmt_speed(t.link_min_mbps)}+ and "
+                  f"all {checked_sfp} active SFP ports at {_fmt_speed(t.sfp_min_mbps)}")
+    if problems:
+        return CheckResult(SECTION, "Link speeds", Status.FAIL,
+                           f"{len(problems)} link(s) below required speed", problems)
+    return CheckResult(SECTION, "Link speeds", Status.PASS, summary_ok)
 
 
 def check_subsystems(health: list[dict]) -> CheckResult:
@@ -383,7 +381,7 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Internet (WAN)", lambda: check_wan(health(), t)),
         ("Internet speed test", lambda: check_speedtest(health(), t)),
         ("Device connections", lambda: check_links(devices(), t)),
-        ("Link speeds", lambda: check_link_map(devices())),
+        ("Link speeds", lambda: check_link_map(devices(), t)),
         ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
         ("Alarms", lambda: alarms_check(c, base, t)),
         ("Backups", lambda: backups_check(c, base, t)),
