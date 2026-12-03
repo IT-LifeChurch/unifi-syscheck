@@ -41,6 +41,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--summary", action="store_true", help="with --dry, print the short summary email instead")
     sub.add_parser("schedule", help="run on the weekly schedule")
     sub.add_parser("email-login", help="one-time Outlook sign-in for sending the reports")
+    sub.add_parser("debug-routes", help="print the raw uplink data behind each route (no secrets)")
     s = sub.add_parser("serve", help="weekly schedule plus an HTTP API")
     s.add_argument("--port", type=int, default=8080)
     args = p.parse_args(argv)
@@ -62,6 +63,11 @@ def main(argv: list[str] | None = None) -> int:
             deliver(report, cfg)
             print(report.title)
         return 0 if report.overall == Status.PASS else 1
+
+    if args.cmd == "debug-routes":
+        from .checks.network import debug_routes
+        print(debug_routes(cfg))
+        return 0
 
     if args.cmd == "email-login":
         from . import outlook

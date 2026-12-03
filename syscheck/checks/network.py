@@ -246,6 +246,27 @@ def _fmt_speed(mbps) -> str:
     return f"{mbps / 1000:g} Gbps" if mbps >= 1000 else f"{mbps:g} Mbps"
 
 
+def _parent_finder(devices: list[dict]):
+    """Return f(device) -> upstream device. Matches the uplink MAC against every MAC a
+    device reports (gateways have several), then falls back to the upstream name."""
+    by_mac: dict[str, dict] = {}
+    for d in devices:
+        macs = [d.get("mac")] + [e.get("mac") for e in d.get("ethernet_table") or []]
+        macs += [d.get("lan_mac"), (d.get("config_network") or {}).get("mac")]
+        for m in macs:
+            if m:
+                by_mac.setdefault(str(m).lower(), d)
+    by_name = {_norm(_name(d)): d for d in devices}
+
+    def parent(d: dict) -> dict | None:
+        up = d.get("uplink") or {}
+        p = by_mac.get(str(up.get("uplink_mac", "")).lower())
+        if p is None and up.get("uplink_device_name"):
+            p = by_name.get(_norm(up["uplink_device_name"]))
+        return p if p is not d else None
+    return parent
+
+
 def _is_sfp(p: dict) -> bool:
     return "SFP" in str(p.get("media", "")).upper() or bool(p.get("sfp_found"))
 
@@ -255,9 +276,8 @@ def check_link_map(devices: list[dict], t: Thresholds) -> CheckResult:
     - every UniFi device's path back to the gateway is at least t.link_min_mbps
     - every active SFP/SFP+ port runs at t.sfp_min_mbps
     Lists only the links that break a rule."""
-    by_mac = {str(d.get("mac", "")).lower(): d for d in devices if d.get("mac")}
     uplink = lambda d: d.get("uplink") or {}
-    parent = lambda d: by_mac.get(str(uplink(d).get("uplink_mac", "")).lower())
+    parent = _parent_finder(devices)
     problems: list[str] = []
     checked_devices = checked_sfp = 0
 
@@ -331,7 +351,7 @@ def check_route(devices: list[dict], spec: str, t: Thresholds) -> CheckResult:
     if len(expected) < 2:
         expected = []
     name = f"Route: gateway -> {target}"
-    by_mac = {str(d.get("mac", "")).lower(): d for d in devices if d.get("mac")}
+    parent_of = _parent_finder(devices)
     dev = find_device(devices, target)
     if dev is None:
         close = sorted(_name(d) for d in devices if any(tok in _norm(_name(d)) for tok in
@@ -343,7 +363,7 @@ def check_route(devices: list[dict], spec: str, t: Thresholds) -> CheckResult:
     while cur is not None and id(cur) not in seen and len(chain) < 15:
         seen.add(id(cur))
         chain.append(cur)
-        cur = by_mac.get(str((cur.get("uplink") or {}).get("uplink_mac", "")).lower())
+        cur = parent_of(cur)
     chain.reverse()
     hops, status = [], Status.PASS
     for parent, child in zip(chain, chain[1:]):
@@ -632,3 +652,35 @@ def run_integration(c: UniFiClient, cfg: Config) -> list[CheckResult]:
         "Skipped: this Network version's API key can't read these. Add UNIFI_NETWORK_USERNAME/PASSWORD "
         "(local View Only admin) to include them."))
     return results
+
+
+def debug_routes(cfg: Config) -> str:
+    """Raw, non-secret uplink fields for every device, to diagnose route traces."""
+    c = UniFiClient(cfg.network_url, cfg.network_api_key, cfg.verify_ssl, cfg.timeout)
+    if cfg.network_username and cfg.network_password:
+        c.session.headers.pop("X-API-KEY", None)
+        c.login(cfg.network_username, cfg.network_password)
+    devices = c.get(f"/proxy/network/api/s/{cfg.network_site}/stat/device")
+    parent = _parent_finder(devices)
+    keys = ("type", "uplink_mac", "uplink_device_name", "uplink_remote_port", "port_idx",
+            "speed", "max_speed", "full_duplex", "media", "up")
+    out = []
+    for d in sorted(devices, key=_name):
+        up = d.get("uplink") or {}
+        p = parent(d)
+        out.append(f"{_name(d)} [{d.get('type')}, state {d.get('state')}, mac {d.get('mac')}]"
+                   f" -> parent: {_name(p) if p else 'NOT FOUND'}")
+        out.append("    uplink: " + ", ".join(f"{k}={up.get(k)!r}" for k in keys if k in up))
+        if p:
+            pp = next((x for x in p.get("port_table") or [] if x.get("port_idx") == up.get("uplink_remote_port")), None)
+            if pp:
+                out.append("    parent port: " + ", ".join(f"{k}={pp.get(k)!r}" for k in
+                                                         ("port_idx", "name", "up", "speed", "media", "full_duplex",
+                                                          "rx_errors", "tx_errors")))
+    out.append("")
+    out += [f"ROUTE {r}" for r in cfg.routes]
+    for r in cfg.routes:
+        res = check_route(devices, r, cfg.thresholds)
+        out.append(f"{res.status.value.upper()}: {res.name}: {res.summary}")
+        out += [f"    {d}" for d in res.details]
+    return "\n".join(out)

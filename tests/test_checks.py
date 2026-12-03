@@ -340,3 +340,13 @@ def test_discord_payloads(monkeypatch):
     assert sent[0][0].endswith("?wait=true") and "files[0]" in sent[0][1]["files"]
     discord.send_summary(rep, "https://discord.com/api/webhooks/1/abc")
     assert sent[1][1]["json"]["embeds"][0]["title"].startswith("Network paths")
+
+
+def test_route_gateway_with_multiple_macs():
+    devs = [dict(d) for d in ROUTE_DEVS]
+    devs[0] = dict(devs[0], mac="gw-main", ethernet_table=[{"mac": "aa"}])  # uplink points at a secondary MAC
+    r = n.check_route(devs, "Gateway Pro > Main-Aggregation > Main FOH-24", T)
+    assert r.status == Status.PASS, r.details
+    devs2 = [dict(d) for d in ROUTE_DEVS]
+    devs2[1] = dict(devs2[1], uplink=dict(devs2[1]["uplink"], uplink_mac="zz", uplink_device_name="Gateway Pro"))
+    assert n.check_route(devs2, "Gateway Pro > Main-Aggregation > Main FOH-24", T).status == Status.PASS
