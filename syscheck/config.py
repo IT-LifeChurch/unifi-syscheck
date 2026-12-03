@@ -72,6 +72,8 @@ class Config:
     discord_summary_url: str = ""      # Discord webhook for the route summary (defaults to the full one)
     discord_alert_url: str = ""        # live offline alerts (defaults to the summary webhook)
     watch_enabled: bool = True
+    healthcheck_url: str = ""          # outside "is it alive" monitor ping URL (healthchecks.io)
+    extra_route_checks: list[str] = field(default_factory=list)  # e.g. ["Wed 17:30"]
     announce_restarts: bool = False    # post a message after a normal (clean) shutdown/restart too
     watch_interval: int = 120          # seconds between live checks
     watch_devices: list[str] = field(default_factory=list)
@@ -145,6 +147,8 @@ class Config:
             discord_alert_url=(os.environ.get("DISCORD_WEBHOOK_ALERTS", "") or os.environ.get("DISCORD_WEBHOOK_SUMMARY", "")
                                or os.environ.get("DISCORD_WEBHOOK_FULL", "")),
             watch_enabled=_bool("SYSCHECK_WATCH", True),
+            healthcheck_url=os.environ.get("HEALTHCHECK_URL", ""),
+            extra_route_checks=_list("SYSCHECK_EXTRA_ROUTE_CHECKS"),
             announce_restarts=_bool("SYSCHECK_ANNOUNCE_RESTARTS", False),
             watch_interval=max(60, _int("SYSCHECK_WATCH_INTERVAL", 120)),
             watch_devices=_list("SYSCHECK_WATCH_DEVICES"),

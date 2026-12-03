@@ -33,6 +33,30 @@ def run_checks(cfg: Config) -> Report:
     return Report(started, results)
 
 
+def route_check_job(cfg: Config) -> None:
+    """Extra (non-Sunday) check: post only the route status card to Discord."""
+    report = run_checks(cfg)
+    routes_only = Report(report.started, [r for r in report.results if r.name.startswith("Route:")])
+    if cfg.discord_summary_url and routes_only.results:
+        from . import discord
+        discord.send_summary(routes_only, cfg.discord_summary_url)
+    logging.info("Extra route check: %s", routes_only.summary_title())
+
+
+def start_extra_route_checks(cfg: Config) -> None:
+    import threading
+    from .schedule import parse_slot
+    for slot in cfg.extra_route_checks:
+        try:
+            day, hhmm = parse_slot(slot)
+        except ValueError as e:
+            logging.error("%s", e)
+            continue
+        logging.info("Extra route check scheduled: %s", slot)
+        threading.Thread(target=run_forever, args=(lambda: route_check_job(cfg), cfg.timezone, day, hhmm),
+                         daemon=True, name=f"routes-{slot}").start()
+
+
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="syscheck", description="Weekly UniFi system check")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -77,6 +101,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd in ("schedule", "serve"):
         from .watch import start_background
         start_background(cfg)
+        start_extra_route_checks(cfg)
 
     if args.cmd == "schedule":
         run_forever(job, cfg.timezone, cfg.schedule_weekday, cfg.schedule_time)

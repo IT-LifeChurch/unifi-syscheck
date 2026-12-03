@@ -118,6 +118,20 @@ alert happens, it's posted as soon as the connection returns.
 - Channel: `DISCORD_WEBHOOK_ALERTS`, defaulting to the summary channel.
 - `SYSCHECK_WATCH_INTERVAL` (seconds, min 60), `SYSCHECK_WATCH=false` to turn off.
 
+### More live alerts
+
+- **Internet outages:** when the internet comes back, posts how long it was down
+  and from when to when.
+- **Link speed drops:** if any hop on a traced route drops below its required
+  speed (or the path changes) mid-week, posts right away, and again when it's
+  back to full speed. Offline devices are covered by the offline alert instead.
+- **Extra route checks:** `SYSCHECK_EXTRA_ROUTE_CHECKS=Wed 17:30` (in
+  settings.env) posts the route card to the summary channel at those times.
+- **"Is the Mac mini alive?"** Create a free check at healthchecks.io (period 5
+  minutes, grace 10 minutes, add its Discord integration), then run
+  `./setup-healthcheck.sh` and paste the ping URL. The service checks in every 2
+  minutes; if the check-ins stop, healthchecks.io alerts you.
+
 ### Power-flicker alerts
 
 When the Mac mini starts up after losing power, it posts **"⚡ Mac mini lost

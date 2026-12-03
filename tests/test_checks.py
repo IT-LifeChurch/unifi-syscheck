@@ -390,3 +390,41 @@ def test_power_flicker(tmp_path):
     assert last and clean
     hb.clear_clean()
     assert hb.read()[1] is False
+
+
+def test_watcher_internet_and_routes():
+    from syscheck.watch import Watcher
+    w = Watcher([])
+    ok = [{"subsystem": "wan", "status": "ok"}, {"subsystem": "www", "status": "ok"}]
+    bad = [{"subsystem": "wan", "status": "ok"}, {"subsystem": "www", "status": "error"}]
+    tz = "America/Los_Angeles"
+    assert w.update_internet(ok, 0, tz) == []
+    assert w.update_internet(bad, 120, tz) == [] and w.update_internet(bad, 240, tz) == []
+    out = w.update_internet(ok, 900, tz)
+    assert out[0][0] == "⚠️ Internet outage" and "13 min" in out[0][1]
+    assert w.update_internet(ok, 1000, tz) == []
+    # route drops from 10G to 1G on the SFP hop, then recovers
+    spec = "Gateway Pro > Main-Aggregation > Main FOH-24"
+    slow = [dict(d) for d in ROUTE_DEVS]
+    slow[2] = dict(slow[2], uplink=dict(slow[2]["uplink"], speed=1000))
+    assert w.update_routes(ROUTE_DEVS, [spec], T, 0) == []
+    assert w.update_routes(slow, [spec], T, 120) == []
+    a = w.update_routes(slow, [spec], T, 240)
+    assert "Link speed problem" in a[0][0] and "below required 10 Gbps" in a[0][1]
+    assert w.update_routes(slow, [spec], T, 360) == []
+    b = w.update_routes(ROUTE_DEVS, [spec], T, 480)
+    assert "back to full speed" in b[0][0]
+    # an offline device does not trigger a speed alert (the offline alert covers it)
+    off = [dict(d) for d in ROUTE_DEVS]
+    off[2] = dict(off[2], state=0)
+    assert w.update_routes(off, [spec], T, 600) == [] and w.update_routes(off, [spec], T, 720) == []
+
+
+def test_parse_slot():
+    from syscheck.schedule import parse_slot
+    assert parse_slot("Wed 17:30") == (2, "17:30")
+    assert parse_slot("wednesday 5:30pm") == (2, "17:30")
+    assert parse_slot("Sun 12am") == (6, "00:00")
+    import pytest
+    with pytest.raises(ValueError):
+        parse_slot("someday 5")

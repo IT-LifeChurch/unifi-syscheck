@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 import requests
 
-from .checks.network import DEVICE_STATES, _name, _same_name
+from .checks.network import DEVICE_STATES, _name, _same_name, check_route
 from .client import UniFiClient, UniFiError
 from .config import Config
 
@@ -46,6 +46,64 @@ class Watcher:
         self.down_since: dict[str, float] = {}
         self.fail_count = 0
         self.controller_down_since: float | None = None
+        self.inet_bad = 0
+        self.inet_first_bad = 0.0
+        self.inet_down_since: float | None = None
+        self.route_bad: dict[str, int] = {}
+        self.route_alerted: set[str] = set()
+
+    @staticmethod
+    def route_speed_problems(result) -> list[str]:
+        """Hop problems that are about speed/path, not an offline device or old error counters."""
+        out = []
+        for d in result.details:
+            if "❌" not in d or "DEVICE OFFLINE" in d:
+                continue
+            if any(k in d for k in ("below required", "half duplex", "wireless mesh", "Path changed")):
+                out.append(d.replace(" ❌ ", " — "))
+        return out
+
+    def update_routes(self, devices: list[dict], routes: list[str], t, now: float) -> list[tuple[str, str, int]]:
+        alerts = []
+        for spec in routes:
+            res = check_route(devices, spec, t)
+            label = "Gateway → " + res.data.get("target", spec.split(">")[-1].strip())
+            probs = self.route_speed_problems(res)
+            if probs:
+                self.route_bad[spec] = self.route_bad.get(spec, 0) + 1
+                if self.route_bad[spec] == self.confirm and spec not in self.route_alerted:
+                    self.route_alerted.add(spec)
+                    alerts.append((f"⚠️ Link speed problem: {label}", "\n".join(probs[:10]), YELLOW))
+            else:
+                self.route_bad[spec] = 0
+                if spec in self.route_alerted:
+                    self.route_alerted.discard(spec)
+                    sp = res.data.get("slowest_mbps")
+                    speed = f" at {sp / 1000:g} Gbps" if isinstance(sp, (int, float)) and sp >= 1000 else ""
+                    alerts.append((f"✅ {label} back to full speed", f"All hops OK{speed}.", GREEN))
+        return alerts
+
+    def update_internet(self, health: list[dict] | None, now: float,
+                        tz: str = "America/Los_Angeles") -> list[tuple[str, str, int]]:
+        """Internet outages are reported once the connection is back (it can't be posted while down)."""
+        if not health:
+            return []
+        by = {h.get("subsystem"): h for h in health}
+        bad = any(by.get(k, {}).get("status") not in (None, "ok", "unknown") for k in ("wan", "www"))
+        if bad:
+            self.inet_bad += 1
+            if self.inet_bad == 1:
+                self.inet_first_bad = now
+            if self.inet_bad == self.confirm and self.inet_down_since is None:
+                self.inet_down_since = self.inet_first_bad
+            return []
+        self.inet_bad = 0
+        if self.inet_down_since is not None:
+            start, self.inet_down_since = self.inet_down_since, None
+            return [("⚠️ Internet outage",
+                     f"The internet was down for about {_dur(now - start)}, from about "
+                     f"{_clock(start, tz)} to {_clock(now, tz)}. It's back now.", YELLOW)]
+        return []
 
     def update(self, devices: list[dict] | None, now: float) -> list[tuple[str, str, int]]:
         """Feed one poll (None = controller unreachable). Returns alerts: (title, text, color)."""
@@ -86,6 +144,19 @@ def _dur(sec: float) -> str:
     return f"{m // 60}h {m % 60}m" if m >= 60 else f"{max(m, 1)} min"
 
 
+def _clock(ts: float, tz: str) -> str:
+    return datetime.fromtimestamp(ts, ZoneInfo(tz)).strftime("%-I:%M %p")
+
+
+def _ping(url: str) -> None:
+    """Check in with an outside monitor (e.g. healthchecks.io). If the check-ins stop,
+    that service alerts you, which covers the Mac mini itself dying."""
+    try:
+        requests.get(url, timeout=10)
+    except Exception as e:
+        log.info("healthcheck ping failed: %s", e)
+
+
 def _post(url: str, title: str, text: str, color: int, tz: str) -> None:
     now = datetime.now(ZoneInfo(tz)).strftime("%a %b %-d, %-I:%M %p %Z")
     r = requests.post(url + ("&" if "?" in url else "?") + "wait=true", json={
@@ -96,7 +167,7 @@ def _post(url: str, title: str, text: str, color: int, tz: str) -> None:
         raise RuntimeError(f"Discord HTTP {r.status_code}")
 
 
-def _make_fetch(cfg: Config) -> Callable[[], list[dict] | None]:
+def _make_fetch(cfg: Config, with_health: bool = False) -> Callable[[], object]:
     state: dict = {}
 
     def connect() -> UniFiClient:
@@ -106,18 +177,25 @@ def _make_fetch(cfg: Config) -> Callable[[], list[dict] | None]:
             c.login(cfg.network_username, cfg.network_password)
         return c
 
-    def fetch() -> list[dict] | None:
-        path = f"/proxy/network/api/s/{cfg.network_site}/stat/device"
+    def fetch():
+        base = f"/proxy/network/api/s/{cfg.network_site}"
         for attempt in range(2):
             try:
                 if "c" not in state:
                     state["c"] = connect()
-                return state["c"].get(path)
+                devices = state["c"].get(f"{base}/stat/device")
+                if not with_health:
+                    return devices
+                try:
+                    health = state["c"].get(f"{base}/stat/health")
+                except UniFiError:
+                    health = None
+                return devices, health
             except UniFiError as e:
                 state.pop("c", None)  # session may have expired: sign in again once
                 if attempt == 1:
                     log.warning("watch: %s", e)
-        return None
+        return (None, None) if with_health else None
     return fetch
 
 
@@ -128,12 +206,20 @@ def run(cfg: Config, stop: threading.Event | None = None) -> None:
         log.info("Live watcher off (needs SYSCHECK_ROUTES or SYSCHECK_WATCH_DEVICES, and a Discord webhook)")
         return
     log.info("Live watcher on: %s, every %ss", ", ".join(names), cfg.watch_interval)
-    w, fetch = Watcher(names), _make_fetch(cfg)
+    w, fetch = Watcher(names), _make_fetch(cfg, with_health=True)
     stop = stop or threading.Event()
     pending: list[tuple[str, str, int]] = []   # alerts that couldn't be posted yet (e.g. internet down)
     while not stop.is_set():
         try:
-            new = w.update(fetch(), time.time())
+            devices, health = fetch()
+            now = time.time()
+            new = w.update(devices, now)
+            if devices is not None:
+                new += w.update_internet(health, now, cfg.timezone)
+                if cfg.routes:
+                    new += w.update_routes(devices, cfg.routes, cfg.thresholds, now)
+            if cfg.healthcheck_url:
+                _ping(cfg.healthcheck_url)
             for title, _, _ in new:
                 log.warning("ALERT %s", title)
             pending += new
