@@ -87,7 +87,7 @@ def test_full_run(tmp_path):
 
         bad = run_checks(Config(network_url=url, network_api_key="wrong", report_dir=str(tmp_path)))
         assert all(r.status == Status.ERROR for r in bad.results)
-        assert "API key" in bad.results[0].summary
+        assert "API key" in bad.results[0].summary or "refused" in bad.results[0].summary
     finally:
         srv.shutdown()
 

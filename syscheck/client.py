@@ -57,7 +57,7 @@ class UniFiClient:
         except requests.RequestException as e:
             raise UniFiError(f"{method} {path}: {e.__class__.__name__}: {e}") from e
         if r.status_code in (401, 403):
-            raise UniFiError(f"{method} {path}: HTTP {r.status_code} (check the API key and its permissions)")
+            raise UniFiError(f"{method} {path}: HTTP {r.status_code} (the API key or account was refused, or lacks permission)")
         if r.status_code >= 400:
             raise UniFiError(f"{method} {path}: HTTP {r.status_code}")
         if not r.content:

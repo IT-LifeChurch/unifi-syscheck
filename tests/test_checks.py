@@ -105,3 +105,34 @@ def test_report_renders():
 def test_run_without_config_reports_error():
     r = n.run(Config())
     assert r[0].status == Status.ERROR
+
+
+def test_autobackup_setting():
+    assert n.check_autobackup_setting([{"key": "super_mgmt", "autobackup_enabled": True}]).status == Status.PASS
+    assert n.check_autobackup_setting([{"key": "super_mgmt", "autobackup_enabled": False}]).status == Status.FAIL
+    assert n.check_autobackup_setting([]).status == Status.WARN
+
+
+class _C:
+    def __init__(self, get=None, post=None):
+        self._get, self._post = get or {}, post
+    def get(self, path, **kw):
+        v = self._get.get(path)
+        if isinstance(v, Exception):
+            raise v
+        if v is None:
+            raise n.UniFiError(f"GET {path}: HTTP 404")
+        return v
+    def post(self, path, json):
+        raise self._post
+
+
+def test_alarms_and_backups_fallbacks():
+    b = "/proxy/network/api/s/default"
+    r = n.alarms_check(_C(), b, T)
+    assert r.status == Status.WARN
+    r = n.alarms_check(_C({f"{b}/list/alarm": []}), b, T)
+    assert r.status == Status.PASS
+    c = _C({f"{b}/get/setting": [{"key": "super_mgmt", "autobackup_enabled": True}]},
+           post=n.UniFiError("POST x: HTTP 403 (check the API key and its permissions)"))
+    assert n.backups_check(c, b, T).summary == "Auto-backup is turned on"

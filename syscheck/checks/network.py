@@ -162,6 +162,48 @@ def check_backups(backups: list[dict], t: Thresholds, now: float | None = None) 
     return CheckResult(SECTION, "Backups", Status.PASS, "Recent auto-backup present", detail)
 
 
+def check_autobackup_setting(settings: list[dict]) -> CheckResult:
+    """Fallback when the account may not list backups: confirm auto-backup is on."""
+    sm = next((x for x in settings if x.get("key") == "super_mgmt"), None)
+    if sm is None or "autobackup_enabled" not in sm:
+        return CheckResult(SECTION, "Backups", Status.WARN,
+                           "Couldn't read backup settings with this account (needs an admin to list backups)")
+    if not sm.get("autobackup_enabled"):
+        return CheckResult(SECTION, "Backups", Status.FAIL, "Auto-backup is turned OFF on the controller")
+    details = []
+    if sm.get("autobackup_cron_expr"):
+        details.append(f"Schedule (cron): {sm['autobackup_cron_expr']}")
+    if sm.get("autobackup_max_files"):
+        details.append(f"Keeps {sm['autobackup_max_files']} backups")
+    details.append("Backup file dates need an admin account to read")
+    return CheckResult(SECTION, "Backups", Status.PASS, "Auto-backup is turned on", details)
+
+
+def _is_http(e: Exception, *codes: int) -> bool:
+    return any(f"HTTP {c}" in str(e) for c in codes)
+
+
+def alarms_check(c: UniFiClient, base: str, t: Thresholds) -> CheckResult:
+    # The classic alarm list was moved/removed in newer Network versions.
+    for path in (f"{base}/stat/alarm", f"{base}/list/alarm"):
+        try:
+            return check_alarms(c.get(path) or [], t)
+        except UniFiError as e:
+            if not _is_http(e, 404):
+                raise
+    return CheckResult(SECTION, "Alarms", Status.WARN,
+                       "Alarm list isn't available through this Network version's API; check the Network app's notifications")
+
+
+def backups_check(c: UniFiClient, base: str, t: Thresholds) -> CheckResult:
+    try:
+        return check_backups(c.post(f"{base}/cmd/backup", {"cmd": "list-backups"}) or [], t)
+    except UniFiError as e:
+        if not _is_http(e, 401, 403, 404):
+            raise
+    return check_autobackup_setting(c.get(f"{base}/get/setting") or [])
+
+
 def check_clients(clients: list[dict]) -> CheckResult:
     wired = sum(1 for c in clients if c.get("is_wired"))
     return CheckResult(SECTION, "Clients", Status.PASS, f"{len(clients)} clients online",
@@ -218,8 +260,8 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Device load and restarts", lambda: check_device_resources(devices(), t)),
         ("Internet (WAN)", lambda: check_wan(health(), t)),
         ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
-        ("Alarms", lambda: check_alarms(c.get(f"{base}/stat/alarm"), t)),
-        ("Backups", lambda: check_backups(c.post(f"{base}/cmd/backup", {"cmd": "list-backups"}) or [], t)),
+        ("Alarms", lambda: alarms_check(c, base, t)),
+        ("Backups", lambda: backups_check(c, base, t)),
         ("Clients", lambda: check_clients(c.get(f"{base}/stat/sta"))),
     ]
     return run_plan(SECTION, plan)
