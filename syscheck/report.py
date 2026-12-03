@@ -82,76 +82,93 @@ class Report:
         return "<html><body>" + "".join(parts) + "</body></html>"
 
     # ---- Short summary (second email) ------------------------------------
-    def summary_title(self) -> str:
-        return self.title.replace("UniFi weekly system check", "UniFi weekly summary", 1)
-
+    # ---- Email 2: route status at a glance ---------------------------------
     def routes(self) -> list[CheckResult]:
         return [r for r in self.results if r.name.startswith("Route:")]
 
-    def summary_items(self, checks: list[str]) -> tuple[list[CheckResult], list[CheckResult]]:
-        """(problems, key results): every non-pass item, plus the chosen checks that passed.
-        Route traces are shown in their own section, so they're excluded here."""
-        problems = [r for r in self.attention() if not r.name.startswith("Route:")]
-        wanted = {c.lower() for c in checks}
-        key = [r for r in self.results if r.status == Status.PASS and r.name.lower() in wanted]
-        return problems, key
+    def routes_ok(self) -> bool:
+        return all(r.status == Status.PASS for r in self.routes())
 
-    def to_summary_markdown(self, checks: list[str]) -> str:
-        problems, key = self.summary_items(checks)
-        lines = [f"# {self.summary_title()}", ""]
-        if self.routes():
-            lines += ["## Routes", ""]
-            for r in self.routes():
-                lines.append(f"- {ICON[r.status]} **{r.name.removeprefix('Route: ')}**: {r.summary}")
-                lines += [f"    - {d}" for d in r.details]
-            lines.append("")
-        if problems:
-            lines += ["## Needs attention", ""]
-            for r in problems:
-                lines.append(f"- {ICON[r.status]} **{r.section} / {r.name}**: {r.summary}")
-                lines += [f"    - {d}" for d in r.details[:10]]
-                if len(r.details) > 10:
-                    lines.append(f"    - ...and {len(r.details) - 10} more (see full report)")
-            lines.append("")
+    def summary_title(self) -> str:
+        bad = [r for r in self.routes() if r.status != Status.PASS]
+        if not self.routes():
+            verdict = "no routes configured"
+        elif bad:
+            verdict = f"❌ {len(bad)} path(s) need attention"
         else:
-            lines += ["Everything passed. ✅", ""]
-        if key:
-            lines += ["## Key results", ""]
-            lines += [f"- {ICON[r.status]} **{r.name}**: {r.summary}" for r in key]
-            lines.append("")
-        lines.append("The full breakdown was sent in a separate email.")
+            verdict = "✅ all paths clear"
+        return f"Network paths {self.started:%a %b %-d}: {verdict}"
+
+    @staticmethod
+    def _route_label(r: CheckResult) -> str:
+        return "Gateway → " + r.data.get("target", r.name.removeprefix("Route: gateway -> "))
+
+    @staticmethod
+    def _route_speed(r: CheckResult) -> str:
+        sp = r.data.get("slowest_mbps")
+        if not isinstance(sp, (int, float)) or sp <= 0:
+            return "—"
+        return f"{sp / 1000:g} Gbps" if sp >= 1000 else f"{sp:g} Mbps"
+
+    @staticmethod
+    def _bad_hops(r: CheckResult) -> list[str]:
+        return [d for d in r.details if "❌" in d or d.startswith("(") or r.status != Status.PASS and not r.data]
+
+    def _other_problems(self) -> int:
+        return sum(1 for r in self.results if r.status != Status.PASS and not r.name.startswith("Route:"))
+
+    def to_summary_markdown(self, checks: list[str] | None = None) -> str:
+        routes = self.routes()
+        lines = [self.summary_title(), ""]
+        if not routes:
+            lines.append("No routes are configured (set SYSCHECK_ROUTES).")
+        elif self.routes_ok():
+            lines += ["All network paths are clear. Ready to go.", ""]
+        else:
+            lines += ["One or more network paths need attention.", ""]
+        for r in routes:
+            ok = r.status == Status.PASS
+            lines.append(f"{'✅' if ok else '❌'}  {self._route_label(r)}  ·  {self._route_speed(r)}")
+            if not ok:
+                lines += [f"      {d.replace(' ❌ ', ' — ')}" for d in self._bad_hops(r)]
+        other = self._other_problems()
+        lines += ["", f"Full report: {other} other item(s) need attention." if other
+                  else "Full report: no other issues."]
         return "\n".join(lines)
 
-    def to_summary_html(self, checks: list[str]) -> str:
+    def to_summary_html(self, checks: list[str] | None = None) -> str:
         e = html.escape
-        problems, key = self.summary_items(checks)
-        parts = [f"<h2 style='font-family:sans-serif'>{e(self.summary_title())}</h2>"]
-
-        def rows(items, show_details, limit=10):
-            out = ["<table style='font-family:sans-serif;border-collapse:collapse;width:100%'>"]
-            for r in items:
-                det = r.details[:limit] if show_details else []
-                more = len(r.details) - limit if show_details and len(r.details) > limit else 0
-                det_html = "<br>".join(e(d) for d in det) + (f"<br>…and {more} more (see full report)" if more else "")
-                out.append(
-                    "<tr style='border-top:1px solid #ddd;vertical-align:top'>"
-                    f"<td style='padding:6px;color:{COLOR[r.status]};font-weight:bold;white-space:nowrap'>"
-                    f"{r.status.value.upper()}</td>"
-                    f"<td style='padding:6px'><b>{e(r.section)} / {e(r.name)}</b>: {e(r.summary)}"
-                    f"{'<br><span style=\"color:#555;font-size:90%\">' + det_html + '</span>' if det_html else ''}</td></tr>")
-            out.append("</table>")
-            return "".join(out)
-
-        if self.routes():
-            parts.append("<h3 style='font-family:sans-serif'>Routes</h3>" + rows(self.routes(), True, limit=50))
-        if problems:
-            parts.append("<h3 style='font-family:sans-serif'>Needs attention</h3>" + rows(problems, True))
-        else:
-            parts.append("<p style='font-family:sans-serif;color:#1a7f37;font-weight:bold'>Everything passed.</p>")
-        if key:
-            parts.append("<h3 style='font-family:sans-serif'>Key results</h3>" + rows(key, False))
-        parts.append("<p style='font-family:sans-serif;color:#555'>The full breakdown was sent in a separate email.</p>")
-        return "<html><body>" + "".join(parts) + "</body></html>"
+        routes = self.routes()
+        ok_all = routes and self.routes_ok()
+        banner_bg, banner_fg = ("#e6f4ea", "#1a7f37") if ok_all else ("#fdecea", "#cf222e")
+        banner = ("All network paths are clear. Ready to go." if ok_all else
+                  "One or more network paths need attention." if routes else "No routes are configured.")
+        rows = []
+        for r in routes:
+            ok = r.status == Status.PASS
+            mark = "&#9989;" if ok else "&#10060;"
+            right = e(self._route_speed(r)) if ok else f"<span style='color:#cf222e'>{e(self._route_speed(r))}</span>"
+            extra = "" if ok else "".join(
+                f"<div style='color:#cf222e;font-size:13px;margin-top:4px'>{e(d.replace(' ❌ ', ' — '))}</div>"
+                for d in self._bad_hops(r))
+            rows.append(
+                "<tr><td style='padding:12px 8px;border-top:1px solid #eee;font-size:20px;width:32px'>"
+                f"{mark}</td><td style='padding:12px 8px;border-top:1px solid #eee;font-size:16px'>"
+                f"<b>{e(self._route_label(r))}</b>{extra}</td>"
+                f"<td style='padding:12px 8px;border-top:1px solid #eee;text-align:right;color:#555;"
+                f"white-space:nowrap'>{right}</td></tr>")
+        other = self._other_problems()
+        footer = (f"Full report: {other} other item(s) need attention." if other else "Full report: no other issues.")
+        return (
+            "<html><body style='margin:0;padding:24px;background:#f6f8fa'>"
+            "<div style='max-width:560px;margin:0 auto;background:#fff;border-radius:10px;"
+            "font-family:-apple-system,Segoe UI,Roboto,sans-serif;overflow:hidden'>"
+            f"<div style='background:{banner_bg};color:{banner_fg};padding:20px 24px;font-size:20px;"
+            f"font-weight:600'>{e(banner)}</div>"
+            f"<div style='padding:8px 16px'><table style='width:100%;border-collapse:collapse'>{''.join(rows)}</table></div>"
+            f"<div style='padding:12px 24px 20px;color:#777;font-size:13px'>{e(footer)}<br>"
+            f"Checked {self.started:%a %b %-d, %-I:%M %p %Z}</div>"
+            "</div></body></html>")
 
     def to_json(self) -> str:
         return json.dumps({

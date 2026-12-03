@@ -92,6 +92,20 @@ curl -X POST -H "Authorization: Bearer $SYSCHECK_API_TOKEN" http://<host>:8080/c
 
 ## Report delivery
 
+Two emails go out after each run:
+
+1. **Full breakdown** to `SYSCHECK_EMAIL_TO`: every check, including the last 7
+   days of the gateway's automatic speed tests.
+2. **Network paths** to `SYSCHECK_SUMMARY_EMAIL_TO`: one line per traced route
+   (gateway → each device named in `SYSCHECK_ROUTES`, comma-separated, names as
+   shown in UniFi), with a green "ready to go" banner when every hop meets the
+   speed rules. Hop details only appear for a route with a problem.
+
+Test email delivery any time with `./send-now.sh`. Start the always-on weekly
+service with `./start.sh`.
+
+### Settings
+
 Every run saves Markdown, HTML and JSON to `reports/`. It also sends to each of
 these that is configured:
 

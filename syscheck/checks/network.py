@@ -143,6 +143,70 @@ def check_speedtest(health: list[dict], t: Thresholds, now: float | None = None)
     return CheckResult(SECTION, "Internet speed test", status, summary, details)
 
 
+def check_speedtest_history(rows: list[dict], t: Thresholds, tz: str = "America/Los_Angeles",
+                            now: float | None = None) -> CheckResult:
+    """Last 7 days of the gateway's automatic speed tests, one line per test, with trend flags."""
+    from datetime import datetime
+    from statistics import median
+    from zoneinfo import ZoneInfo
+
+    now = now or time.time()
+    zone = ZoneInfo(tz)
+    tests = sorted((r for r in rows if r.get("xput_download") is not None and r.get("time")),
+                   key=lambda r: r["time"])
+    if not tests:
+        return CheckResult(SECTION, "Speed tests (last 7 days)", Status.WARN,
+                           "No automatic speed tests found in the last 7 days",
+                           ["Turn on the daily scheduled speed test in the Network app (Settings > Internet)"])
+    downs = [float(r["xput_download"]) for r in tests]
+    ups = [float(r.get("xput_upload") or 0) for r in tests]
+    med_down, med_up = median(downs), median(ups)
+    lines, flagged = [], 0
+    for r, dn, up in zip(tests, downs, ups):
+        when = datetime.fromtimestamp(r["time"] / 1000, zone).strftime("%a %b %-d %-I:%M %p")
+        ping = f", ping {r['latency']:.0f} ms" if isinstance(r.get("latency"), (int, float)) else ""
+        notes = []
+        if dn < 0.5 * med_down or (t.min_down_mbps and dn < t.min_down_mbps):
+            notes.append("slow download")
+        if up < 0.5 * med_up or (t.min_up_mbps and up < t.min_up_mbps):
+            notes.append("slow upload")
+        if isinstance(r.get("latency"), (int, float)) and r["latency"] >= t.wan_latency_warn_ms:
+            notes.append("high ping")
+        if notes:
+            flagged += 1
+        lines.append(f"{when}: {dn:.0f} down / {up:.0f} up Mbps{ping}" + (f"  ⚠️ {', '.join(notes)}" if notes else ""))
+    days_with_tests = {datetime.fromtimestamp(r["time"] / 1000, zone).date() for r in tests}
+    missing = 7 - len(days_with_tests)
+    lines.append(f"Average {sum(downs) / len(downs):.0f} down / {sum(ups) / len(ups):.0f} up Mbps; "
+                 f"lowest {min(downs):.0f} / {min(ups):.0f}; {len(tests)} tests on {len(days_with_tests)} of 7 days")
+    status = Status.PASS
+    summary = f"{len(tests)} tests, avg {sum(downs) / len(downs):.0f} down / {sum(ups) / len(ups):.0f} up Mbps, consistent"
+    if flagged >= 2:
+        status = Status.WARN
+        summary = f"{flagged} of {len(tests)} tests were slow or high-ping (possible recurring ISP issue)"
+    elif flagged == 1:
+        status = Status.WARN
+        summary = "1 slow test this week (one-off)"
+    if missing >= 2:
+        status = Status.WARN
+        lines.append(f"{missing} days had no speed test; check the schedule")
+    return CheckResult(SECTION, "Speed tests (last 7 days)", status, summary, lines)
+
+
+def speedtest_history_check(c: UniFiClient, base: str, cfg: Config) -> CheckResult:
+    now = time.time()
+    try:
+        rows = c.post(f"{base}/stat/report/archive.speedtest", {
+            "attrs": ["xput_download", "xput_upload", "latency", "time"],
+            "start": int((now - 7 * 86400) * 1000), "end": int(now * 1000)}) or []
+    except UniFiError as e:
+        if not _is_http(e, 401, 403, 404):
+            raise
+        return CheckResult(SECTION, "Speed tests (last 7 days)", Status.WARN,
+                           "Speed test history isn't readable with this account or Network version", [str(e)])
+    return check_speedtest_history(rows, cfg.thresholds, cfg.timezone, now)
+
+
 def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
     """Per-device connection quality: duplex, port errors, PoE, AP experience."""
     lines: list[str] = []
@@ -308,7 +372,8 @@ def check_route(devices: list[dict], target: str, t: Thresholds) -> CheckResult:
                    if isinstance(s, (int, float)) and s > 0), default=None)
     summary = (f"{len(chain) - 1} hop(s), slowest {_fmt_speed(slowest)}, all OK" if status == Status.PASS
                else f"{len(chain) - 1} hop(s): problem on the route")
-    return CheckResult(SECTION, name, status, summary, hops)
+    return CheckResult(SECTION, name, status, summary, hops,
+                       data={"target": _name(dev), "hops": len(chain) - 1, "slowest_mbps": slowest})
 
 
 def check_subsystems(health: list[dict]) -> CheckResult:
@@ -453,6 +518,7 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Device load and restarts", lambda: check_device_resources(devices(), t)),
         ("Internet (WAN)", lambda: check_wan(health(), t)),
         ("Internet speed test", lambda: check_speedtest(health(), t)),
+        ("Speed tests (last 7 days)", lambda: speedtest_history_check(c, base, cfg)),
         ("Device connections", lambda: check_links(devices(), t)),
         ("Link speeds", lambda: check_link_map(devices(), t)),
         *[(f"Route: gateway -> {r}", (lambda r=r: check_route(devices(), r, t))) for r in cfg.routes],

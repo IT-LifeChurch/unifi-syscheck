@@ -33,6 +33,8 @@ ROUTES = {
         {"subsystem": "lan", "status": "ok", "num_sw": 17, "num_user": 80},
     ]),
     f"{S}/stat/alarm": wrap([]),
+    f"{S}/stat/report/archive.speedtest": wrap([{"time": NOW_MS - 86400000 * i, "xput_download": 900.0,
+                                                 "xput_upload": 40.0, "latency": 11} for i in range(7)]),
     f"{S}/stat/sta": wrap([{"is_wired": True}, {"is_wired": False}]),
     f"{S}/cmd/backup": wrap([{"time": NOW_MS - 86400000, "filename": "autobackup.unf"}]),
     "/proxy/protect/api/bootstrap": {

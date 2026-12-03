@@ -193,18 +193,6 @@ def test_link_map():
     assert rg.status == Status.PASS and "1 device uplinks" in rg.summary and "1 active SFP" in rg.summary
 
 
-def test_summary_report():
-    rep = Report(datetime(2026, 12, 6, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles")), [
-        CheckResult("Network", "Device status", Status.FAIL, "1 of 34 offline", ["Dome AP 3"]),
-        CheckResult("Network", "Clients", Status.PASS, "222 clients online", ["150 wired"]),
-        CheckResult("Network", "Controller", Status.PASS, "Network 11.0 is up"),
-    ])
-    md = rep.to_summary_markdown(["Clients", "Device status"])
-    assert "UniFi weekly summary" in md and "Dome AP 3" in md and "222 clients online" in md
-    assert "Controller" not in md and "150 wired" not in md
-    assert "<table" in rep.to_summary_html(["Clients"])
-
-
 ROUTE_DEVS = [
     {"name": "Gateway Pro", "type": "uxg", "state": 1, "mac": "aa",
      "port_table": [{"port_idx": 9, "up": True, "media": "SFP+", "speed": 10000}]},
@@ -234,8 +222,35 @@ def test_route_flags_slow_sfp_and_missing():
     assert m.status == Status.WARN and "No device named" in m.summary
 
 
-def test_summary_includes_routes():
-    rep = Report(datetime(2026, 12, 6, 5, 30, tzinfo=ZoneInfo("America/Los_Angeles")),
-                 [n.check_route(ROUTE_DEVS, "Main FOH-24", T)])
-    md = rep.to_summary_markdown([])
-    assert "## Routes" in md and "gateway -> Main FOH-24" in md and "port 25" in md
+def test_summary_email_clean():
+    tz = ZoneInfo("America/Los_Angeles")
+    ok = Report(datetime(2026, 12, 6, 5, 30, tzinfo=tz), [n.check_route(ROUTE_DEVS, "Main FOH-24", T)])
+    md = ok.to_summary_markdown()
+    assert ok.summary_title().endswith("✅ all paths clear")
+    assert "All network paths are clear. Ready to go." in md
+    assert "✅  Gateway → Main FOH-24  ·  10 Gbps" in md
+    assert "port 25" not in md  # hop details hidden when OK
+    assert "Ready to go" in ok.to_summary_html()
+
+    bad = Report(datetime(2026, 12, 6, 5, 30, tzinfo=tz), [
+        n.check_route(ROUTE_DEVS, "Main FOH-24", T), n.check_route(ROUTE_DEVS, "Dome FOH", T),
+        CheckResult("Network", "Device status", Status.FAIL, "1 offline")])
+    md = bad.to_summary_markdown()
+    assert "❌ 1 path(s) need attention" in bad.summary_title()
+    assert "below required 10 Gbps" in md and "Main-Aggregation port 4" not in md
+    assert "1 other item(s) need attention" in md
+
+
+
+def test_speedtest_history():
+    day = 86400
+    rows = [{"time": (NOW - i * day) * 1000, "xput_download": 900.0, "xput_upload": 40.0, "latency": 12}
+            for i in range(7)]
+    r = n.check_speedtest_history(rows, T, now=NOW)
+    assert r.status == Status.PASS and len(r.details) == 8 and "consistent" in r.summary
+    rows[2]["xput_download"] = 200.0
+    rows[4]["xput_download"] = 150.0
+    r = n.check_speedtest_history(rows, T, now=NOW)
+    assert r.status == Status.WARN and "2 of 7" in r.summary
+    assert sum("slow download" in d for d in r.details) == 2
+    assert n.check_speedtest_history([], T, now=NOW).status == Status.WARN

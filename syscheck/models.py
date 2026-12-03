@@ -23,6 +23,7 @@ class CheckResult:
     status: Status
     summary: str          # one line
     details: list[str] = field(default_factory=list)
+    data: dict = field(default_factory=dict)   # structured extras (e.g. route speeds)
 
     def to_dict(self) -> dict:
         d = asdict(self)
