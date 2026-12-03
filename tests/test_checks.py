@@ -453,3 +453,29 @@ def test_subsystem_reasons():
     r = n.check_subsystems(h)
     assert r.status == Status.WARN and r.details == ["lan: error because 1 switch(es) disconnected (see Device status)"]
     assert n.check_subsystems([h[1]]).status == Status.PASS
+
+
+def test_error_growth(tmp_path):
+    from syscheck.checks import errgrowth
+    from syscheck.report import Report
+    from syscheck import discord
+    from datetime import datetime
+    t = Thresholds()
+    def devs(e7, p7, e3, uptime=10_000_000):
+        return [{"name": "Dome-Aggregation", "mac": "aa", "state": 1, "uptime": uptime, "port_table": [
+            {"port_idx": 7, "name": "SFP+ 7", "rx_errors": e7, "rx_packets": p7},
+            {"port_idx": 3, "rx_errors": e3, "rx_packets": 10**10}]}]
+    snap = tmp_path / "port-errors.json"
+    first = errgrowth.run(devs(260_000_000, 6 * 10**9, 3498), t, snap)
+    assert first.status == Status.PASS and "Starting point" in first.summary
+    # port 7 keeps growing, port 3 unchanged
+    r = errgrowth.run(devs(261_200_000, 6 * 10**9 + 2 * 10**7, 3498), t, snap)
+    assert r.status == Status.WARN and len(r.details) == 1
+    assert r.details[0].startswith("Dome-Aggregation port 7: +1.2M errors since the last check") and "was 260.0M" in r.details[0]
+    # nothing new
+    assert errgrowth.run(devs(261_200_000, 6 * 10**9 + 3 * 10**7, 3498), t, snap).status == Status.PASS
+    # restart resets counters: errors since restart count
+    r = errgrowth.run(devs(5000, 10**6, 0, uptime=3600), t, snap)
+    assert r.status == Status.WARN and "since it restarted" in r.details[0]
+    card = discord.summary_payload(Report(datetime(2026, 12, 9, 17, 30), [r]))
+    assert "Port errors" in card["embeds"][0]["description"]

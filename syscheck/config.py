@@ -38,6 +38,7 @@ class Thresholds:
     min_up_mbps: int = 0
     port_error_warn: int = 1000          # rx+tx errors on one port
     port_error_rate_warn: float = 0.01   # ...and errors are at least this % of the port's packets
+    error_growth_warn: int = 100         # Wednesday card: new errors on one port since last check
     ap_satisfaction_warn: int = 70       # percent
     link_min_mbps: int = 1000            # every device's path to the gateway
     sfp_min_mbps: int = 10000            # every active SFP/SFP+ port
@@ -126,6 +127,7 @@ class Config:
             min_up_mbps=_int("SYSCHECK_MIN_UP_MBPS", 0),
             port_error_warn=_int("SYSCHECK_PORT_ERROR_WARN", 1000),
             port_error_rate_warn=float(os.environ.get("SYSCHECK_PORT_ERROR_RATE_WARN") or 0.01),
+            error_growth_warn=_int("SYSCHECK_ERROR_GROWTH_WARN", 100),
             ap_satisfaction_warn=_int("SYSCHECK_AP_SATISFACTION_WARN", 70),
             link_min_mbps=_int("SYSCHECK_LINK_MIN_MBPS", 1000),
             sfp_min_mbps=_int("SYSCHECK_SFP_MIN_MBPS", 10000),

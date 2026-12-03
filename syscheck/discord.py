@@ -64,14 +64,20 @@ def summary_payload(report: Report) -> dict:
         lines.append(f"{'✅' if ok else '❌'} **{report._route_label(r)}** · {report._route_speed(r)}")
         if not ok:
             lines += [f"> {d.replace(' ❌ ', ' — ')}" for d in report._bad_hops(r)]
-    other = report._other_problems()
+    growth = next((r for r in report.results if r.name == "Port error growth"), None)
+    if growth:
+        icon = "✅" if growth.status == Status.PASS else "⚠️"
+        lines += ["", f"{icon} **Port errors:** {growth.summary}"]
+        lines += [f"> {d}" for d in growth.details[:15]]
+    other = report._other_problems() - (1 if growth and growth.status != Status.PASS else 0)
     return {
         "username": "UniFi System Check",
         "embeds": [{
             "title": report.summary_title()[:256],
             "description": _clip("\n".join(lines), 3800),
             "color": GREEN if ok_all else RED,
-            "footer": {"text": (f"Full report: {other} other item(s) need attention" if other
+            "footer": {"text": ("Mid-week check: network paths and port errors" if growth else
+                                f"Full report: {other} other item(s) need attention" if other
                                 else "Full report: no other issues")},
         }],
     }

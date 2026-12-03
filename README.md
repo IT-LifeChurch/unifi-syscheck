@@ -127,6 +127,10 @@ alert happens, it's posted as soon as the connection returns.
   back to full speed. Offline devices are covered by the offline alert instead.
 - **Extra route checks:** `SYSCHECK_EXTRA_ROUTE_CHECKS=Wed 17:30` (in
   settings.env) posts the route card to the summary channel at those times.
+  The card also lists **port error growth**: only ports whose error counters
+  went up since the previous mid-week check (at least `SYSCHECK_ERROR_GROWTH_WARN`
+  new errors, default 100, that are also ≥ 0.01 % of that port's traffic).
+  Counts are saved in `data/port-errors.json`. Run it now with `./midweek-now.sh`.
 - **"Is the Mac mini alive?"** Create a free check at healthchecks.io (period 5
   minutes, grace 10 minutes, add its Discord integration), then run
   `./setup-healthcheck.sh` and paste the ping URL. The service checks in every 2

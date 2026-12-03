@@ -34,13 +34,21 @@ def run_checks(cfg: Config) -> Report:
 
 
 def route_check_job(cfg: Config) -> None:
-    """Extra (non-Sunday) check: post only the route status card to Discord."""
+    """Extra (Wednesday) check: post the route status card plus port error growth to Discord."""
+    from pathlib import Path
+    from .checks import errgrowth
+    from .watch import _make_fetch
     report = run_checks(cfg)
-    routes_only = Report(report.started, [r for r in report.results if r.name.startswith("Route:")])
-    if cfg.discord_summary_url and routes_only.results:
+    results = [r for r in report.results if r.name.startswith("Route:")]
+    devices = _make_fetch(cfg)()
+    if devices:
+        snap = Path(cfg.graph_token_file).parent / "port-errors.json"
+        results.append(errgrowth.run(devices, cfg.thresholds, snap))
+    card = Report(report.started, results)
+    if cfg.discord_summary_url and card.results:
         from . import discord
-        discord.send_summary(routes_only, cfg.discord_summary_url)
-    logging.info("Extra route check: %s", routes_only.summary_title())
+        discord.send_summary(card, cfg.discord_summary_url)
+    logging.info("Extra route check: %s", card.summary_title())
 
 
 def start_extra_route_checks(cfg: Config) -> None:
@@ -65,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--summary", action="store_true", help="with --dry, print the short summary email instead")
     sub.add_parser("schedule", help="run on the weekly schedule")
     sub.add_parser("email-login", help="one-time Outlook sign-in for sending the reports")
+    sub.add_parser("midweek", help="run the Wednesday check now (routes + port error growth)")
     sub.add_parser("debug-routes", help="print the raw uplink data behind each route (no secrets)")
     s = sub.add_parser("serve", help="weekly schedule plus an HTTP API")
     s.add_argument("--port", type=int, default=8080)
@@ -87,6 +96,10 @@ def main(argv: list[str] | None = None) -> int:
             deliver(report, cfg)
             print(report.title)
         return 0 if report.overall == Status.PASS else 1
+
+    if args.cmd == "midweek":
+        route_check_job(cfg)
+        return 0
 
     if args.cmd == "debug-routes":
         from .checks.network import debug_routes
