@@ -130,7 +130,7 @@ class _C:
 def test_alarms_and_backups_fallbacks():
     b = "/proxy/network/api/s/default"
     r = n.alarms_check(_C(), b, T)
-    assert r.status == Status.WARN
+    assert r.status == Status.PASS and r.summary.startswith("Skipped")
     r = n.alarms_check(_C({f"{b}/list/alarm": []}), b, T)
     assert r.status == Status.PASS
     c = _C({f"{b}/get/setting": [{"key": "super_mgmt", "autobackup_enabled": True}]},

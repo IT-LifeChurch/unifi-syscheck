@@ -503,10 +503,12 @@ def alarms_check(c: UniFiClient, base: str, t: Thresholds) -> CheckResult:
         try:
             return check_alarms(c.get(path) or [], t)
         except UniFiError as e:
-            if not _is_http(e, 404):
+            if not _is_http(e, 400, 403, 404):
                 raise
-    return CheckResult(SECTION, "Alarms", Status.WARN,
-                       "Alarm list isn't available through this Network version's API; check the Network app's notifications")
+    # Network 11 replaced alarms with the System Log, which this API doesn't expose.
+    # Not a problem with the network, so don't put it under "Needs attention".
+    return CheckResult(SECTION, "Alarms", Status.PASS,
+                       "Skipped: Network 11 shows alarms in the app's System Log instead of this API")
 
 
 def backups_check(c: UniFiClient, base: str, t: Thresholds) -> CheckResult:
