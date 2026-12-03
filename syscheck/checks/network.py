@@ -108,14 +108,82 @@ def check_wan(health: list[dict], t: Thresholds) -> CheckResult:
         details.append(f"Internet drops: {drops}")
         if status == Status.PASS:
             status = Status.WARN
-    if www.get("xput_down") is not None:
-        details.append(f"Last speed test: {www.get('xput_down'):.0f} down / {www.get('xput_up', 0):.0f} up Mbps")
     if wan.get("wan_ip"):
         details.append(f"WAN IP {wan['wan_ip']} ({wan.get('isp_name', 'ISP')})")
     summary = {Status.PASS: "Internet connection healthy",
                Status.WARN: "Internet connection degraded",
                Status.FAIL: "Internet connection problem"}[status]
     return CheckResult(SECTION, "Internet (WAN)", status, summary, details)
+
+
+def check_speedtest(health: list[dict], t: Thresholds, now: float | None = None) -> CheckResult:
+    """Reads the gateway's most recent (scheduled) speed test. Never starts one."""
+    now = now or time.time()
+    www = next((h for h in health if h.get("subsystem") == "www"), {})
+    down, up, last = www.get("xput_down"), www.get("xput_up"), www.get("speedtest_lastrun")
+    if down is None or not last:
+        return CheckResult(SECTION, "Internet speed test", Status.WARN,
+                           "No speed test results found",
+                           ["Turn on scheduled speed tests in the Network app (Settings > Internet)"])
+    age_days = (now - float(last)) / 86400
+    details = [f"{down:.0f} Mbps down / {(up or 0):.0f} Mbps up"
+               + (f", ping {www['speedtest_ping']} ms" if www.get("speedtest_ping") is not None else ""),
+               f"Run {age_days:.1f} days ago"]
+    status = Status.PASS
+    if t.min_down_mbps and down < t.min_down_mbps:
+        status = Status.WARN
+        details.append(f"Download below expected {t.min_down_mbps} Mbps")
+    if t.min_up_mbps and (up or 0) < t.min_up_mbps:
+        status = Status.WARN
+        details.append(f"Upload below expected {t.min_up_mbps} Mbps")
+    if age_days > t.speedtest_max_age_days:
+        status = Status.WARN
+        details.append("Result is old; check the speed test schedule")
+    summary = f"{down:.0f} down / {(up or 0):.0f} up Mbps" if status == Status.PASS else "Speed test needs attention"
+    return CheckResult(SECTION, "Internet speed test", status, summary, details)
+
+
+def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
+    """Per-device connection quality: uplink speed, duplex, port errors, PoE, AP experience."""
+    lines: list[str] = []
+    slow_ports = 0
+    for d in devices:
+        if d.get("state") != 1:
+            continue
+        name = _name(d)
+        up = d.get("uplink") or {}
+        if up.get("type") == "wireless":
+            lines.append(f"{name}: connected by wireless mesh, not cable")
+        elif isinstance(up.get("speed"), (int, float)) and 0 < up["speed"] < 1000:
+            lines.append(f"{name}: uplink only {up['speed']} Mbps (expected 1 Gbps or more; check cable/port)")
+        if up.get("full_duplex") is False:
+            lines.append(f"{name}: uplink is half duplex")
+        for p in d.get("port_table") or []:
+            if not p.get("up"):
+                if p.get("poe_enable") and p.get("poe_good") is False:
+                    lines.append(f"{name} port {p.get('port_idx')}: PoE fault")
+                continue
+            pname = f"{name} port {p.get('port_idx')}" + (f" ({p['name']})" if p.get("name") and not str(p["name"]).startswith("Port ") else "")
+            errs = (p.get("rx_errors") or 0) + (p.get("tx_errors") or 0)
+            if errs >= t.port_error_warn:
+                lines.append(f"{pname}: {errs:,} errors (possible bad cable)")
+            if p.get("full_duplex") is False:
+                lines.append(f"{pname}: half duplex at {p.get('speed')} Mbps")
+            if p.get("is_uplink") and isinstance(p.get("speed"), (int, float)) and 0 < p["speed"] < 1000:
+                lines.append(f"{pname}: uplink port only {p['speed']} Mbps")
+            if isinstance(p.get("speed"), (int, float)) and 0 < p["speed"] < 1000:
+                slow_ports += 1
+            if p.get("poe_enable") and p.get("poe_good") is False:
+                lines.append(f"{pname}: PoE fault")
+        sat = d.get("satisfaction")
+        if d.get("type") == "uap" and isinstance(sat, (int, float)) and 0 <= sat < t.ap_satisfaction_warn:
+            lines.append(f"{name}: Wi-Fi experience {sat:.0f}% (weak signal or interference)")
+    info = [f"{slow_ports} active ports running below 1 Gbps (normal for printers, phones and some cameras)"] if slow_ports else []
+    if lines:
+        return CheckResult(SECTION, "Device connections", Status.WARN,
+                           f"{len(lines)} connection issue(s) found", sorted(set(lines)) + info)
+    return CheckResult(SECTION, "Device connections", Status.PASS,
+                       "All uplinks at full speed, no port errors or PoE faults", info)
 
 
 def check_subsystems(health: list[dict]) -> CheckResult:
@@ -259,6 +327,8 @@ def run(cfg: Config) -> list[CheckResult]:
         ("Device firmware", lambda: check_firmware(devices())),
         ("Device load and restarts", lambda: check_device_resources(devices(), t)),
         ("Internet (WAN)", lambda: check_wan(health(), t)),
+        ("Internet speed test", lambda: check_speedtest(health(), t)),
+        ("Device connections", lambda: check_links(devices(), t)),
         ("LAN / Wi-Fi health", lambda: check_subsystems(health())),
         ("Alarms", lambda: alarms_check(c, base, t)),
         ("Backups", lambda: backups_check(c, base, t)),

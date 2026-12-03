@@ -136,3 +136,35 @@ def test_alarms_and_backups_fallbacks():
     c = _C({f"{b}/get/setting": [{"key": "super_mgmt", "autobackup_enabled": True}]},
            post=n.UniFiError("POST x: HTTP 403 (check the API key and its permissions)"))
     assert n.backups_check(c, b, T).summary == "Auto-backup is turned on"
+
+
+def test_speedtest():
+    h = [{"subsystem": "www", "xput_down": 900.0, "xput_up": 40.0, "speedtest_lastrun": NOW - 86400}]
+    assert n.check_speedtest(h, T, NOW).status == Status.PASS
+    assert n.check_speedtest([{"subsystem": "www"}], T, NOW).status == Status.WARN
+    old = [{"subsystem": "www", "xput_down": 900.0, "xput_up": 40.0, "speedtest_lastrun": NOW - 30 * 86400}]
+    assert n.check_speedtest(old, T, NOW).status == Status.WARN
+    slow = Thresholds(min_down_mbps=500)
+    h2 = [{"subsystem": "www", "xput_down": 100.0, "xput_up": 40.0, "speedtest_lastrun": NOW}]
+    assert n.check_speedtest(h2, slow, NOW).status == Status.WARN
+
+
+def test_links():
+    devs = [
+        {"name": "Dome AP 1", "type": "uap", "state": 1, "satisfaction": 55,
+         "uplink": {"type": "wire", "speed": 100, "full_duplex": True}},
+        {"name": "FOH-24", "type": "usw", "state": 1, "uplink": {"type": "wire", "speed": 10000},
+         "port_table": [
+             {"port_idx": 3, "up": True, "speed": 1000, "full_duplex": True, "rx_errors": 5000, "tx_errors": 0},
+             {"port_idx": 4, "up": True, "speed": 100, "full_duplex": True},
+             {"port_idx": 5, "up": False, "poe_enable": True, "poe_good": False},
+         ]},
+    ]
+    r = n.check_links(devs, T)
+    assert r.status == Status.WARN
+    text = " ".join(r.details)
+    assert "uplink only 100 Mbps" in text and "5,000 errors" in text and "PoE fault" in text and "55%" in text
+    assert "1 active ports running below 1 Gbps" in text
+    ok = [{"name": "sw", "state": 1, "uplink": {"type": "wire", "speed": 1000},
+           "port_table": [{"port_idx": 1, "up": True, "speed": 1000, "full_duplex": True}]}]
+    assert n.check_links(ok, T).status == Status.PASS

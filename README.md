@@ -16,7 +16,9 @@ Everything is **read-only**: it never changes controller settings.
 | Device status | Any gateway, switch, AP or other device is not connected |
 | Device firmware | Firmware updates are waiting |
 | Device load and restarts | CPU ≥ 85 %, memory ≥ 90 %, or the device restarted this week |
-| Internet (WAN) | WAN/Internet down, latency ≥ 80 ms, or drops; shows last speed test |
+| Internet (WAN) | WAN/Internet down, latency ≥ 80 ms, or drops |
+| Internet speed test | No recent result from the gateway's scheduled speed test, or below `SYSCHECK_MIN_DOWN_MBPS` / `SYSCHECK_MIN_UP_MBPS` (never starts a test) |
+| Device connections | Uplink below 1 Gbps or over wireless mesh, half duplex, ≥ 1000 port errors, PoE faults, AP Wi-Fi experience < 70 % |
 | LAN / Wi-Fi health | Controller reports LAN, Wi-Fi or VPN warnings |
 | Alarms | Unarchived alarms in the last 7 days |
 | Backups | No auto-backup, or the newest is older than 7 days |

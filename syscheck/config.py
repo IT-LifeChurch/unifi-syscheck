@@ -33,6 +33,11 @@ class Thresholds:
     retention_min_days: int = 14
     sensor_battery_warn_pct: int = 20
     lookback_days: int = 7
+    speedtest_max_age_days: int = 8
+    min_down_mbps: int = 0               # 0 = don't judge speed, just report it
+    min_up_mbps: int = 0
+    port_error_warn: int = 1000          # rx+tx errors on one port
+    ap_satisfaction_warn: int = 70       # percent
 
 
 @dataclass
@@ -74,6 +79,10 @@ class Config:
             storage_used_warn_pct=_int("SYSCHECK_STORAGE_WARN_PCT", 90),
             retention_min_days=_int("SYSCHECK_RETENTION_MIN_DAYS", 14),
             sensor_battery_warn_pct=_int("SYSCHECK_SENSOR_BATTERY_WARN", 20),
+            min_down_mbps=_int("SYSCHECK_MIN_DOWN_MBPS", 0),
+            min_up_mbps=_int("SYSCHECK_MIN_UP_MBPS", 0),
+            port_error_warn=_int("SYSCHECK_PORT_ERROR_WARN", 1000),
+            ap_satisfaction_warn=_int("SYSCHECK_AP_SATISFACTION_WARN", 70),
         )
         return cls(
             network_url=os.environ.get("UNIFI_NETWORK_URL", "").rstrip("/"),
