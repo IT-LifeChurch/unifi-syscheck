@@ -3,7 +3,9 @@ services:
     build: .
     container_name: unifi-syscheck
     restart: unless-stopped
-    env_file: .env          # copy .env.example to .env and fill it in; never commit .env
+    env_file:
+      - settings.env        # shared, non-secret settings (in GitHub)
+      - .env                # secrets and IDs (never commit)
     ports:
       - "8080:8080"
     volumes:
