@@ -141,6 +141,9 @@ def start(cfg) -> None:
                 log.warning("heartbeat: %s", e)
     threading.Thread(target=beat_loop, daemon=True, name="heartbeat").start()
 
+    if kind == "restart" and not cfg.announce_restarts:
+        log.info("Normal shutdown/restart detected; not sending an alert")
+        kind = None
     if kind and cfg.discord_alert_url:
         threading.Thread(target=_announce, args=(cfg, kind, boot, last), daemon=True, name="power-alert").start()
     elif kind:
