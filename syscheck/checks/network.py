@@ -207,6 +207,25 @@ def speedtest_history_check(c: UniFiClient, base: str, cfg: Config) -> CheckResu
     return check_speedtest_history(rows, cfg.thresholds, cfg.timezone, now)
 
 
+def _port_errors(p: dict, t: Thresholds) -> tuple[int, float | None, bool]:
+    """(errors, error % of packets or None, is it a problem). The counters are totals since
+    the device last restarted, so a busy 10 Gbps link can pile up thousands of harmless
+    errors; only flag them when they're also a real share of the traffic."""
+    errs = (p.get("rx_errors") or 0) + (p.get("tx_errors") or 0)
+    pkts = (p.get("rx_packets") or 0) + (p.get("tx_packets") or 0)
+    if not pkts:  # some gateways only report bytes; assume full-size 1500-byte packets
+        pkts = ((p.get("rx_bytes") or 0) + (p.get("tx_bytes") or 0)) // 1500
+    rate = errs * 100 / pkts if pkts else None
+    bad = errs >= t.port_error_warn and (rate is None or rate >= t.port_error_rate_warn)
+    return errs, rate, bad
+
+
+def _fmt_rate(rate: float | None) -> str:
+    if rate is None:
+        return ""
+    return f" ({rate:.2g}% of traffic)" if rate >= 0.001 else " (under 0.001% of traffic)"
+
+
 def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
     """Per-device connection quality: duplex, port errors, PoE, AP experience."""
     lines: list[str] = []
@@ -223,9 +242,9 @@ def check_links(devices: list[dict], t: Thresholds) -> CheckResult:
                     lines.append(f"{name} port {p.get('port_idx')}: PoE fault")
                 continue
             pname = f"{name} port {p.get('port_idx')}" + (f" ({p['name']})" if p.get("name") and not str(p["name"]).startswith("Port ") else "")
-            errs = (p.get("rx_errors") or 0) + (p.get("tx_errors") or 0)
-            if errs >= t.port_error_warn:
-                lines.append(f"{pname}: {errs:,} errors (possible bad cable)")
+            errs, rate, bad = _port_errors(p, t)
+            if bad:
+                lines.append(f"{pname}: {errs:,} errors{_fmt_rate(rate)} (possible bad cable)")
             if p.get("full_duplex") is False:
                 lines.append(f"{pname}: half duplex at {p.get('speed')} Mbps")
             if p.get("poe_enable") and p.get("poe_good") is False:
@@ -372,7 +391,7 @@ def check_route(devices: list[dict], spec: str, t: Thresholds) -> CheckResult:
         pport = next((p for p in parent.get("port_table") or [] if p.get("port_idx") == pport_idx), {})
         speed = up.get("speed") or pport.get("speed")
         media = pport.get("media") or up.get("media") or ""
-        errs = (pport.get("rx_errors") or 0) + (pport.get("tx_errors") or 0)
+        errs, rate, errs_bad = _port_errors(pport, t)
         need = t.sfp_min_mbps if _is_sfp(pport) else t.link_min_mbps
         flags = []
         if child.get("state") != 1:
@@ -383,14 +402,14 @@ def check_route(devices: list[dict], spec: str, t: Thresholds) -> CheckResult:
             flags.append(f"below required {_fmt_speed(need)}")
         if up.get("full_duplex") is False or pport.get("full_duplex") is False:
             flags.append("half duplex")
-        if errs >= t.port_error_warn:
-            flags.append(f"{errs:,} port errors")
+        if errs_bad:
+            flags.append(f"{errs:,} port errors{_fmt_rate(rate)}")
         if flags:
             status = Status.FAIL
         left = f"{_name(parent)}" + (f" port {pport_idx}" if pport_idx else "")
         right = f"{_name(child)}" + (f" port {up['port_idx']}" if up.get("port_idx") else "")
         hop = f"{left} -> {right}: {_fmt_speed(speed)}" + (f" {media}" if media else "")
-        hop += f", {errs:,} errors" if errs else ", no errors"
+        hop += f", {errs:,} errors{_fmt_rate(rate)}" if errs else ", no errors"
         hop += (" ❌ " + "; ".join(flags)) if flags else " ✅"
         hops.append(hop)
     if chain and chain[0].get("type") not in ("ugw", "udm", "uxg") and not chain[0].get("uplink", {}).get("type") == "wire_gateway":

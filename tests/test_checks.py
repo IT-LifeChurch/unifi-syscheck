@@ -428,3 +428,20 @@ def test_parse_slot():
     import pytest
     with pytest.raises(ValueError):
         parse_slot("someday 5")
+
+
+def test_busy_link_errors_not_flagged_but_real_ones_are():
+    from syscheck.checks.network import check_route
+    t = Thresholds()
+    def devs(rx_packets):
+        return [
+            {"name": "Gateway Pro", "type": "uxg", "state": 1, "mac": "aa", "port_table": [
+                {"port_idx": 3, "up": True, "media": "SFP+", "speed": 10000,
+                 "rx_errors": 3498, "tx_errors": 0, "rx_packets": rx_packets, "tx_packets": 0}]},
+            {"name": "Main-Aggregation", "type": "usw", "state": 1, "mac": "bb",
+             "uplink": {"uplink_mac": "aa", "uplink_remote_port": 3, "port_idx": 8, "speed": 10000}},
+        ]
+    ok = check_route(devs(5_000_000_000), "Gateway Pro > Main-Aggregation", t)
+    assert ok.status == Status.PASS and "3,498 errors (under 0.001% of traffic)" in ok.details[0]
+    bad = check_route(devs(1_000_000), "Gateway Pro > Main-Aggregation", t)
+    assert bad.status == Status.FAIL and "port errors (0.35% of traffic)" in bad.details[0]

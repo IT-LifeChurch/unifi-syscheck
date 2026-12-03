@@ -19,7 +19,7 @@ Everything is **read-only**: it never changes controller settings.
 | Internet (WAN) | WAN/Internet down, latency ≥ 80 ms, or drops |
 | Internet speed test | No recent result from the gateway's scheduled speed test, or below `SYSCHECK_MIN_DOWN_MBPS` / `SYSCHECK_MIN_UP_MBPS` (never starts a test) |
 | Link speeds | Any UniFi device (clients excluded) whose path to the gateway has a link below 1 Gbps or uses wireless mesh, or any active SFP/SFP+ port below 10 Gbps (`SYSCHECK_LINK_MIN_MBPS`, `SYSCHECK_SFP_MIN_MBPS`) |
-| Device connections | Half duplex, ≥ 1000 port errors, PoE faults, AP Wi-Fi experience < 70 % |
+| Device connections | Half duplex, ≥ 1000 port errors that are also ≥ 0.01 % of the port's traffic (`SYSCHECK_PORT_ERROR_RATE_WARN`), PoE faults, AP Wi-Fi experience < 70 % |
 | LAN / Wi-Fi health | Controller reports LAN, Wi-Fi or VPN warnings |
 | Alarms | Unarchived alarms in the last 7 days |
 | Backups | No auto-backup, or the newest is older than 7 days |
