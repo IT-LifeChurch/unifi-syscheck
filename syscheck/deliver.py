@@ -25,7 +25,32 @@ def save(report: Report, cfg: Config) -> Path:
     return stem.with_suffix(".html")
 
 
+def _graph_send(cfg: Config, to: list[str], subject: str, html_body: str) -> None:
+    """Send through Microsoft Graph with an app registration (client credentials).
+    Needs the Mail.Send application permission, ideally limited to the sender mailbox."""
+    tok = requests.post(
+        f"https://login.microsoftonline.com/{cfg.graph_tenant_id}/oauth2/v2.0/token",
+        data={"client_id": cfg.graph_client_id, "client_secret": cfg.graph_client_secret,
+              "scope": "https://graph.microsoft.com/.default", "grant_type": "client_credentials"},
+        timeout=30)
+    if tok.status_code != 200:
+        raise RuntimeError(f"Microsoft sign-in failed: HTTP {tok.status_code} {tok.json().get('error', '') if tok.content else ''}")
+    r = requests.post(
+        f"https://graph.microsoft.com/v1.0/users/{cfg.graph_sender}/sendMail",
+        headers={"Authorization": f"Bearer {tok.json()['access_token']}"},
+        json={"message": {"subject": subject,
+                          "body": {"contentType": "HTML", "content": html_body},
+                          "toRecipients": [{"emailAddress": {"address": a}} for a in to]},
+              "saveToSentItems": True},
+        timeout=30)
+    if r.status_code != 202:
+        detail = r.json().get("error", {}).get("code", "") if r.content else ""
+        raise RuntimeError(f"Microsoft Graph sendMail failed: HTTP {r.status_code} {detail}")
+
+
 def _send_mail(cfg: Config, to: list[str], subject: str, text: str, html_body: str) -> None:
+    if cfg.use_graph:
+        return _graph_send(cfg, to, subject, html_body)
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = cfg.smtp_from or cfg.smtp_user
@@ -67,13 +92,13 @@ def deliver(report: Report, cfg: Config) -> list[str]:
     errors = []
     path = save(report, cfg)
     log.info("Report saved to %s", path)
-    if cfg.smtp_host and cfg.email_to:
+    if cfg.email_ready and cfg.email_to:
         try:
             send_email(report, cfg)
             log.info("Report emailed to %d recipient(s)", len(cfg.email_to))
         except Exception as e:
             errors.append(f"email: {e}")
-    if cfg.smtp_host and cfg.summary_email_to:
+    if cfg.email_ready and cfg.summary_email_to:
         try:
             send_summary_email(report, cfg)
             log.info("Summary emailed to %d recipient(s)", len(cfg.summary_email_to))

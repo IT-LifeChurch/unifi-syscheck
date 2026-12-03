@@ -263,3 +263,26 @@ def test_route_expected_path():
     assert typo.status == Status.PASS
     moved = n.check_route(ROUTE_DEVS, "Gateway Pro > Main-Aggregation > Dome-Aggregation > Main FOH-24", T)
     assert moved.status == Status.FAIL and moved.details[0].startswith("Path changed")
+
+
+def test_graph_send(monkeypatch):
+    from syscheck import deliver
+    calls = []
+
+    class R:
+        def __init__(self, code, body=None):
+            self.status_code, self._b, self.content = code, body or {}, b"x"
+        def json(self):
+            return self._b
+
+    def fake_post(url, **kw):
+        calls.append((url, kw))
+        return R(200, {"access_token": "tok"}) if "login.microsoftonline" in url else R(202)
+
+    monkeypatch.setattr(deliver.requests, "post", fake_post)
+    cfg = Config(graph_tenant_id="t", graph_client_id="c", graph_client_secret="s", graph_sender="alerts@x.org")
+    deliver._send_mail(cfg, ["a@x.org", "b@x.org"], "Subj", "text", "<b>hi</b>")
+    assert calls[1][0] == "https://graph.microsoft.com/v1.0/users/alerts@x.org/sendMail"
+    msg = calls[1][1]["json"]["message"]
+    assert msg["subject"] == "Subj" and len(msg["toRecipients"]) == 2
+    assert calls[1][1]["headers"]["Authorization"] == "Bearer tok"
