@@ -350,3 +350,24 @@ def test_route_gateway_with_multiple_macs():
     devs2 = [dict(d) for d in ROUTE_DEVS]
     devs2[1] = dict(devs2[1], uplink=dict(devs2[1]["uplink"], uplink_mac="zz", uplink_device_name="Gateway Pro"))
     assert n.check_route(devs2, "Gateway Pro > Main-Aggregation > Main FOH-24", T).status == Status.PASS
+
+
+def test_watcher_alerts():
+    from syscheck.watch import Watcher, watched_names
+    cfg = Config(routes=["Gateway Pro > Main-Aggregation > Main FOH-24",
+                         "Gateway Pro > Main-Aggregation > Dome-Aggregation > Dome-FOH"])
+    assert watched_names(cfg) == ["Gateway Pro", "Main-Aggregation", "Main FOH-24", "Dome-Aggregation", "Dome-FOH"]
+    w = Watcher(["Main FOH-24", "Dome-FOH"])
+    up = [{"name": "Main FOH-24", "state": 1}, {"name": "Dome-FOH", "state": 1}]
+    down = [{"name": "Main FOH-24", "state": 0}, {"name": "Dome-FOH", "state": 1}]
+    assert w.update(up, 0) == []
+    assert w.update(down, 120) == []            # one bad poll: could be a blip
+    a = w.update(down, 240)
+    assert len(a) == 1 and "Main FOH-24 is OFFLINE" in a[0][0]
+    assert w.update(down, 360) == []            # no repeat alerts
+    b = w.update(up, 960)
+    assert "back online" in b[0][0] and "12 min" in b[0][1]
+    assert w.update(None, 1000) == [] and w.update(None, 1100) == []
+    c = w.update(None, 1200)
+    assert "Can't reach" in c[0][0]
+    assert "reachable again" in w.update(up, 1500)[0][0]

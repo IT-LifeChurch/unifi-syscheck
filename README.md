@@ -106,6 +106,18 @@ Create a webhook in Discord: channel **Edit Channel → Integrations → Webhook
 New Webhook → Copy Webhook URL**. Then run `./setup-discord.sh` on the Mac mini
 and paste the link(s). Test with `./send-now.sh`.
 
+### Live offline alerts
+
+While the service runs (`./start.sh`), it also checks the key devices every 2
+minutes and posts to Discord when one goes offline (confirmed on two checks in a
+row, to skip blips) and again when it's back, with how long it was down. It also
+alerts if the Cloud Key itself can't be reached. If the internet is down when an
+alert happens, it's posted as soon as the connection returns.
+
+- Devices: every device named in `SYSCHECK_ROUTES`, or set `SYSCHECK_WATCH_DEVICES`.
+- Channel: `DISCORD_WEBHOOK_ALERTS`, defaulting to the summary channel.
+- `SYSCHECK_WATCH_INTERVAL` (seconds, min 60), `SYSCHECK_WATCH=false` to turn off.
+
 ### Email
 
 Two emails go out after each run:

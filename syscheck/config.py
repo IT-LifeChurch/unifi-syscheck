@@ -70,6 +70,10 @@ class Config:
     webhook_url: str = ""              # Slack / Teams / Discord incoming webhook
     discord_full_url: str = ""         # Discord webhook for the full report
     discord_summary_url: str = ""      # Discord webhook for the route summary (defaults to the full one)
+    discord_alert_url: str = ""        # live offline alerts (defaults to the summary webhook)
+    watch_enabled: bool = True
+    watch_interval: int = 120          # seconds between live checks
+    watch_devices: list[str] = field(default_factory=list)
     # Microsoft 365 via Graph (preferred for Outlook / Exchange Online)
     graph_tenant_id: str = ""
     graph_client_id: str = ""
@@ -137,6 +141,11 @@ class Config:
             webhook_url=os.environ.get("SYSCHECK_WEBHOOK_URL", ""),
             discord_full_url=os.environ.get("DISCORD_WEBHOOK_FULL", ""),
             discord_summary_url=os.environ.get("DISCORD_WEBHOOK_SUMMARY", "") or os.environ.get("DISCORD_WEBHOOK_FULL", ""),
+            discord_alert_url=(os.environ.get("DISCORD_WEBHOOK_ALERTS", "") or os.environ.get("DISCORD_WEBHOOK_SUMMARY", "")
+                               or os.environ.get("DISCORD_WEBHOOK_FULL", "")),
+            watch_enabled=_bool("SYSCHECK_WATCH", True),
+            watch_interval=max(60, _int("SYSCHECK_WATCH_INTERVAL", 120)),
+            watch_devices=_list("SYSCHECK_WATCH_DEVICES"),
             graph_tenant_id=os.environ.get("GRAPH_TENANT_ID", ""),
             graph_client_id=os.environ.get("GRAPH_CLIENT_ID", ""),
             graph_client_secret=os.environ.get("GRAPH_CLIENT_SECRET", ""),

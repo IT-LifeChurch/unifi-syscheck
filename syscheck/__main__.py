@@ -74,6 +74,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Signed in. Reports will be sent from {outlook.login(cfg)}.")
         return 0
 
+    if args.cmd in ("schedule", "serve"):
+        from .watch import start_background
+        start_background(cfg)
+
     if args.cmd == "schedule":
         run_forever(job, cfg.timezone, cfg.schedule_weekday, cfg.schedule_time)
         return 0
