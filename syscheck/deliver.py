@@ -93,8 +93,12 @@ def send_webhook(report: Report, cfg: Config) -> None:
 def deliver(report: Report, cfg: Config) -> list[str]:
     """Deliver everywhere configured. Returns a list of delivery errors (empty if all OK)."""
     errors = []
-    path = save(report, cfg)
-    log.info("Report saved to %s", path)
+    try:
+        path = save(report, cfg)
+        log.info("Report saved to %s", path)
+    except OSError as e:
+        # Never let a disk/permission problem stop the notifications.
+        errors.append(f"saving report: {e}")
     if cfg.email_ready and cfg.email_to:
         try:
             send_email(report, cfg)
