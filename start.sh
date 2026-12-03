@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 git pull --ff-only || true
-mkdir -p reports
+mkdir -p reports data
 docker compose up -d --build
 sleep 3
 docker compose logs --tail 5

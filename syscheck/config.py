@@ -72,7 +72,8 @@ class Config:
     graph_tenant_id: str = ""
     graph_client_id: str = ""
     graph_client_secret: str = ""
-    graph_sender: str = ""             # mailbox the emails are sent from
+    graph_sender: str = ""             # mailbox the emails are sent from (app-secret mode)
+    graph_token_file: str = "data/outlook-token.json"   # one-time sign-in mode
     smtp_host: str = ""
     smtp_port: int = 587
     smtp_user: str = ""
@@ -93,8 +94,14 @@ class Config:
         return all([self.graph_tenant_id, self.graph_client_id, self.graph_client_secret, self.graph_sender])
 
     @property
+    def use_signed_in(self) -> bool:
+        """One-time sign-in mode: client ID but no secret, and a saved sign-in."""
+        import os.path
+        return bool(self.graph_client_id) and not self.graph_client_secret and os.path.exists(self.graph_token_file)
+
+    @property
     def email_ready(self) -> bool:
-        return self.use_graph or bool(self.smtp_host)
+        return self.use_graph or self.use_signed_in or bool(self.smtp_host)
 
     @classmethod
     def from_env(cls) -> "Config":
@@ -130,6 +137,7 @@ class Config:
             graph_client_id=os.environ.get("GRAPH_CLIENT_ID", ""),
             graph_client_secret=os.environ.get("GRAPH_CLIENT_SECRET", ""),
             graph_sender=os.environ.get("GRAPH_SENDER", ""),
+            graph_token_file=os.environ.get("GRAPH_TOKEN_FILE", "data/outlook-token.json"),
             smtp_host=os.environ.get("SMTP_HOST", ""),
             smtp_port=_int("SMTP_PORT", 587),
             smtp_user=os.environ.get("SMTP_USER", ""),

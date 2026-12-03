@@ -8,3 +8,4 @@ services:
       - "8080:8080"
     volumes:
       - ./reports:/app/reports
+      - ./data:/app/data      # Outlook sign-in token (keep private)

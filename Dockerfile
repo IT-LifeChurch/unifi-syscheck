@@ -5,8 +5,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY syscheck ./syscheck
-RUN useradd -m syscheck && mkdir -p /app/reports && chown syscheck /app/reports
+RUN useradd -m syscheck && mkdir -p /app/reports /app/data && chown syscheck /app/reports /app/data
 USER syscheck
-VOLUME /app/reports
+VOLUME /app/reports /app/data
 EXPOSE 8080
 CMD ["python", "-m", "syscheck", "serve", "--port", "8080"]

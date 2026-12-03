@@ -51,6 +51,9 @@ def _graph_send(cfg: Config, to: list[str], subject: str, html_body: str) -> Non
 def _send_mail(cfg: Config, to: list[str], subject: str, text: str, html_body: str) -> None:
     if cfg.use_graph:
         return _graph_send(cfg, to, subject, html_body)
+    if cfg.use_signed_in:
+        from . import outlook
+        return outlook.send(cfg, to, subject, html_body)
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = cfg.smtp_from or cfg.smtp_user

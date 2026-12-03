@@ -286,3 +286,31 @@ def test_graph_send(monkeypatch):
     msg = calls[1][1]["json"]["message"]
     assert msg["subject"] == "Subj" and len(msg["toRecipients"]) == 2
     assert calls[1][1]["headers"]["Authorization"] == "Bearer tok"
+
+
+def test_outlook_signed_in_send(monkeypatch, tmp_path):
+    import json as _j
+    from syscheck import deliver, outlook
+    tokfile = tmp_path / "tok.json"
+    tokfile.write_text(_j.dumps({"refresh_token": "r1", "account": "me@x.org"}))
+    calls = []
+
+    class R:
+        def __init__(self, code, body=None):
+            self.status_code, self._b, self.content = code, body or {}, b"x"
+        def json(self):
+            return self._b
+
+    def fake_post(url, **kw):
+        calls.append((url, kw))
+        if url.endswith("/token"):
+            return R(200, {"access_token": "a2", "refresh_token": "r2"})
+        return R(202)
+
+    monkeypatch.setattr(outlook.requests, "post", fake_post)
+    cfg = Config(graph_client_id="c", graph_token_file=str(tokfile))
+    assert cfg.use_signed_in and cfg.email_ready
+    deliver._send_mail(cfg, ["a@x.org"], "S", "t", "<b>h</b>")
+    assert calls[0][1]["data"]["refresh_token"] == "r1"
+    assert calls[1][0].endswith("/me/sendMail") and calls[1][1]["headers"]["Authorization"] == "Bearer a2"
+    assert _j.loads(tokfile.read_text())["refresh_token"] == "r2"

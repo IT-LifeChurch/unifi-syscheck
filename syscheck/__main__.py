@@ -40,6 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     r.add_argument("--dry", action="store_true", help="print the report instead of delivering it")
     r.add_argument("--summary", action="store_true", help="with --dry, print the short summary email instead")
     sub.add_parser("schedule", help="run on the weekly schedule")
+    sub.add_parser("email-login", help="one-time Outlook sign-in for sending the reports")
     s = sub.add_parser("serve", help="weekly schedule plus an HTTP API")
     s.add_argument("--port", type=int, default=8080)
     args = p.parse_args(argv)
@@ -61,6 +62,11 @@ def main(argv: list[str] | None = None) -> int:
             deliver(report, cfg)
             print(report.title)
         return 0 if report.overall == Status.PASS else 1
+
+    if args.cmd == "email-login":
+        from . import outlook
+        print(f"Signed in. Reports will be sent from {outlook.login(cfg)}.")
+        return 0
 
     if args.cmd == "schedule":
         run_forever(job, cfg.timezone, cfg.schedule_weekday, cfg.schedule_time)
