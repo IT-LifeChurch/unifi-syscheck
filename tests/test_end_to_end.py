@@ -180,3 +180,17 @@ def test_falls_back_to_integration_api(tmp_path):
         assert by["Clients"].summary == "2 clients online"
     finally:
         srv.shutdown()
+
+
+def test_rejected_key_falls_back_to_local_login(tmp_path):
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), FakeLogin)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        rep = run_checks(Config(network_url=url, network_api_key="refused-key",
+                                network_username="ro", network_password="pw", report_dir=str(tmp_path)))
+        by = {r.name: r for r in rep.results}
+        assert not [r for r in rep.results if r.status == Status.ERROR], rep.to_markdown()
+        assert "Backups" in by and "Internet (WAN)" in by
+    finally:
+        srv.shutdown()
