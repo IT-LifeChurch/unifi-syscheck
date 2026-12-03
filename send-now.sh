@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run a full check now and actually send both emails (use to test email setup).
+# Run a full check now and send the reports (use to test Discord or email setup).
 set -e
 cd "$(dirname "$0")"
 mkdir -p reports data

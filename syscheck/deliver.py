@@ -107,6 +107,20 @@ def deliver(report: Report, cfg: Config) -> list[str]:
             log.info("Summary emailed to %d recipient(s)", len(cfg.summary_email_to))
         except Exception as e:
             errors.append(f"summary email: {e}")
+    if cfg.discord_full_url:
+        from . import discord
+        try:
+            discord.send_full(report, cfg.discord_full_url)
+            log.info("Full report posted to Discord")
+        except Exception as e:
+            errors.append(f"discord full: {e}")
+    if cfg.discord_summary_url:
+        from . import discord
+        try:
+            discord.send_summary(report, cfg.discord_summary_url)
+            log.info("Route summary posted to Discord")
+        except Exception as e:
+            errors.append(f"discord summary: {e}")
     if cfg.webhook_url:
         try:
             send_webhook(report, cfg)

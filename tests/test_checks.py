@@ -314,3 +314,29 @@ def test_outlook_signed_in_send(monkeypatch, tmp_path):
     assert calls[0][1]["data"]["refresh_token"] == "r1"
     assert calls[1][0].endswith("/me/sendMail") and calls[1][1]["headers"]["Authorization"] == "Bearer a2"
     assert _j.loads(tokfile.read_text())["refresh_token"] == "r2"
+
+
+def test_discord_payloads(monkeypatch):
+    from syscheck import discord
+    tz = ZoneInfo("America/Los_Angeles")
+    rep = Report(datetime(2026, 12, 6, 5, 30, tzinfo=tz), [
+        n.check_route(ROUTE_DEVS, "Gateway Pro > Main-Aggregation > Main FOH-24", T),
+        n.check_route(ROUTE_DEVS, "Dome FOH", T),
+        CheckResult("Network", "Device status", Status.FAIL, "1 of 34 offline", ["Dome AP 3"]),
+    ])
+    s = discord.summary_payload(rep)["embeds"][0]
+    assert s["color"] == discord.RED and "Gateway → Main FOH-24" in s["description"]
+    assert "below required 10 Gbps" in s["description"]
+    f = discord.full_payload(rep)["embeds"][0]
+    assert "Needs attention" in f["description"] and f["fields"][0]["name"] == "Network"
+    sent = []
+
+    class R:
+        status_code = 200
+        text = ""
+
+    monkeypatch.setattr(discord.requests, "post", lambda url, **kw: sent.append((url, kw)) or R())
+    discord.send_full(rep, "https://discord.com/api/webhooks/1/abc")
+    assert sent[0][0].endswith("?wait=true") and "files[0]" in sent[0][1]["files"]
+    discord.send_summary(rep, "https://discord.com/api/webhooks/1/abc")
+    assert sent[1][1]["json"]["embeds"][0]["title"].startswith("Network paths")

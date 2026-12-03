@@ -92,6 +92,22 @@ curl -X POST -H "Authorization: Bearer $SYSCHECK_API_TOKEN" http://<host>:8080/c
 
 ## Report delivery
 
+### Discord (recommended)
+
+Two Discord messages are posted after each run:
+
+1. **Full report** (`DISCORD_WEBHOOK_FULL`): an overview with everything that
+   needs attention, per-section counts and the 7-day speed tests, with the full
+   report attached as a file.
+2. **Network paths** (`DISCORD_WEBHOOK_SUMMARY`, defaults to the same channel):
+   a green "ready to go" or red embed with one line per traced route.
+
+Create a webhook in Discord: channel **Edit Channel → Integrations → Webhooks →
+New Webhook → Copy Webhook URL**. Then run `./setup-discord.sh` on the Mac mini
+and paste the link(s). Test with `./send-now.sh`.
+
+### Email
+
 Two emails go out after each run:
 
 1. **Full breakdown** to `SYSCHECK_EMAIL_TO`: every check, including the last 7
