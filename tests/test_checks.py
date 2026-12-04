@@ -488,3 +488,9 @@ def test_safe_restart_vs_power_off():
     assert title == "🔄 Mac mini restarted" and "not a power loss" in text
     title, text, _ = power.build_message("restart", 1000 + 3600, 1000, tz, [])
     assert "powered off safely" in title and "off for about 1h 0m" in text
+
+
+def test_safe_restart_skips_network_check():
+    from syscheck import power
+    _, text, _ = power.build_message("restart", 1120, 1000, "America/Los_Angeles", ["Main FOH-24 (up 3 min)"])
+    assert "network device" not in text and "UniFi" not in text

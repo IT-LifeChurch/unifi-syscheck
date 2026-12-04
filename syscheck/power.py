@@ -72,6 +72,8 @@ def build_message(kind: str, boot: float, last_beat: float, tz: str, devices: li
     off = _dur(boot - last_beat)
     lines = [f"Last seen running: {_fmt(last_beat, tz)}",
              f"Started again: {_fmt(boot, tz)} (off for about {off})"]
+    if kind != "power":
+        devices = None  # safe shutdown: the network gear isn't in question
     if devices:
         lines += ["", f"**{len(devices)} network device(s) also restarted around then:**"] + [f"• {d}" for d in devices[:25]]
     elif devices is not None:
@@ -160,14 +162,14 @@ def start(cfg) -> None:
 
 def _announce(cfg, kind: str, boot: float, last: float) -> None:
     from .watch import _make_fetch, _post
-    time.sleep(30)  # give the network and controller a moment after a power cut
     devices = None
-    for _ in range(10):
+    for _ in range(10 if kind == "power" else 0):
+        time.sleep(30)  # give the network and controller a moment after a power cut
         got = _make_fetch(cfg)() if cfg.network_url else None
         if got is not None:
             devices = restarted_devices(got, time.time() - last + 15 * 60)
             break
-        time.sleep(60)
+        time.sleep(30)
     title, text, color = build_message(kind, boot, last, cfg.timezone, devices)
     for attempt in range(120):  # keep trying for ~2 hours if the internet is down
         try:
