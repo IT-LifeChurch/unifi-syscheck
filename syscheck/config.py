@@ -76,7 +76,7 @@ class Config:
     watch_enabled: bool = True
     healthcheck_url: str = ""          # outside "is it alive" monitor ping URL (healthchecks.io)
     extra_route_checks: list[str] = field(default_factory=list)  # e.g. ["Wed 17:30"]
-    announce_restarts: bool = False    # post a message after a normal (clean) shutdown/restart too
+    announce_restarts: bool = True     # post a message after a normal (clean) shutdown/restart too
     watch_interval: int = 120          # seconds between live checks
     watch_devices: list[str] = field(default_factory=list)
     # Microsoft 365 via Graph (preferred for Outlook / Exchange Online)
@@ -153,7 +153,7 @@ class Config:
             watch_enabled=_bool("SYSCHECK_WATCH", True),
             healthcheck_url=os.environ.get("HEALTHCHECK_URL", ""),
             extra_route_checks=_list("SYSCHECK_EXTRA_ROUTE_CHECKS"),
-            announce_restarts=_bool("SYSCHECK_ANNOUNCE_RESTARTS", False),
+            announce_restarts=_bool("SYSCHECK_ANNOUNCE_RESTARTS", True),
             watch_interval=max(60, _int("SYSCHECK_WATCH_INTERVAL", 120)),
             watch_devices=_list("SYSCHECK_WATCH_DEVICES"),
             graph_tenant_id=os.environ.get("GRAPH_TENANT_ID", ""),

@@ -5,7 +5,8 @@ compares the computer's boot time (from /proc/stat, which is the host's even
 inside Docker) with the last heartbeat:
 
 - booted after the last heartbeat, no clean-shutdown marker -> power loss / crash
-- booted after the last heartbeat, clean marker              -> normal restart
+- booted after the last heartbeat, clean marker              -> safe restart (back within
+  5 minutes) or safe power-off (off longer)
 - not rebooted                                                -> just the service restarted (no alert)
 
 It then posts to Discord (retrying until the internet is back), including which
@@ -78,7 +79,14 @@ def build_message(kind: str, boot: float, last_beat: float, tz: str, devices: li
     if kind == "power":
         return ("⚡ Mac mini lost power and is back online", "\n".join(lines) +
                 "\n\nIt did not shut down cleanly, which usually means a power flicker or outage.", 0xD29922)
-    return ("🔄 Mac mini restarted", "\n".join(lines) + "\n\nIt was shut down normally (e.g. updates).", 0x2DA44E)
+    if boot - last_beat < RESTART_MAX_SEC:
+        return ("🔄 Mac mini restarted", "\n".join(lines) +
+                "\n\nIt was restarted safely (a normal restart or updates), not a power loss.", 0x2DA44E)
+    return ("🔌 Mac mini was powered off safely and is back online", "\n".join(lines) +
+            "\n\nIt was shut down properly before it went off, so this was not a power loss.", 0x2DA44E)
+
+
+RESTART_MAX_SEC = 5 * 60  # a clean shutdown that's back within 5 minutes reads as a restart
 
 
 class Heartbeat:

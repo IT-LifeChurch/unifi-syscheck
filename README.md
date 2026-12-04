@@ -140,10 +140,13 @@ alert happens, it's posted as soon as the connection returns.
 
 When the Mac mini starts up after losing power, it posts **"⚡ Mac mini lost
 power and is back online"** with when it went off, how long it was off, and
-which UniFi devices restarted around the same time. A normal shutdown (a short
-press of the power button, `sudo reboot`, updates) sends nothing; set
-`SYSCHECK_ANNOUNCE_RESTARTS=true` to get a "🔄 Mac mini restarted" note for those
-too. Holding the power button down to force it off counts as a power loss. This needs the Mac mini to power on by
+which UniFi devices restarted around the same time. A safe shutdown also posts a
+note, so you can tell them apart: **"🔄 Mac mini restarted"** when it's back
+within 5 minutes (Ubuntu's Restart, `sudo reboot`, updates), or **"🔌 Mac mini was
+powered off safely and is back online"** when it was off longer (a short press of
+the power button or Ubuntu's Power Off). Set `SYSCHECK_ANNOUNCE_RESTARTS=false` to
+only hear about power losses. Holding the power button down to force it off
+counts as a power loss. This needs the Mac mini to power on by
 itself after an outage (see docs/old-mac-linux-setup.md).
 
 ### Email

@@ -479,3 +479,12 @@ def test_error_growth(tmp_path):
     assert r.status == Status.WARN and "since it restarted" in r.details[0]
     card = discord.summary_payload(Report(datetime(2026, 12, 9, 17, 30), [r]))
     assert "Port errors" in card["embeds"][0]["description"]
+
+
+def test_safe_restart_vs_power_off():
+    from syscheck import power
+    tz = "America/Los_Angeles"
+    title, text, _ = power.build_message("restart", 1000 + 120, 1000, tz, [])
+    assert title == "🔄 Mac mini restarted" and "not a power loss" in text
+    title, text, _ = power.build_message("restart", 1000 + 3600, 1000, tz, [])
+    assert "powered off safely" in title and "off for about 1h 0m" in text
